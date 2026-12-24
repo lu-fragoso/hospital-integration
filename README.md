@@ -30,14 +30,16 @@ Esse terceiro ponto é deliberado. Demonstrar SAGA num domínio que não precisa
 
 ## Mapa de decisões por fluxo
 
-Cada fluxo usa um estilo diferente — e cada escolha aponta para a medição feita no [`api-styles-lab`](../api-styles-lab):
+Cada fluxo usa um estilo diferente, e cada escolha aponta para a medição feita no [`api-styles-lab`](../api-styles-lab). A coluna **Lastro** diz o que sustenta cada linha hoje — e onde ainda não há número, diz isso também:
 
-| Fluxo | Estilo | Por quê |
-|---|---|---|
-| Prescrição: EHR → Farmácia | **RPC / gRPC** | Invocação direta de procedimento remoto, baixa latência, execução confiável de uma ação crítica |
-| Notificação de resultado de exame | **WebSocket** | O Laboratório empurra o resultado assim que fica pronto, sem o cliente ficar perguntando |
-| Solicitação de exames complementares | **GraphQL** | O EHR consulta exatamente os campos de que precisa, sem trafegar o laudo inteiro |
-| Sincronização cadastral do paciente | **REST** | Estrutura clara por endpoints, padronizada, fácil de estender a novos sistemas |
+| Fluxo | Estilo | Por quê | Lastro |
+|---|---|---|---|
+| Prescrição: EHR → Farmácia | **RPC / gRPC** | É um comando, não um recurso: o contrato recusa em tempo de compilação uma chamada que tente criar um exame já concluído, coisa que um `POST` com corpo solto não consegue | Contrato demonstrado; payload 2,57× menor **sem compressão**, caindo para ~1,22× com gzip nos dois lados |
+| Notificação de resultado de exame | **WebSocket** | O Laboratório empurra assim que fica pronto, em vez de o cliente perguntar em ciclo | **Ainda não medido** — a medição de notificação é o Plano 4 do lab |
+| Solicitação de exames complementares | **GraphQL** | Uma requisição no lugar de cinco para montar a visão composta | 5 idas e voltas contra 1 — mas 59% da diferença de bytes vem de uma ordenação que falta no REST nível 2, não do estilo |
+| Sincronização cadastral do paciente | **REST** | Recurso identificável por URL, CRUD puro, fácil de estender a novos sistemas | Os quatro níveis de Richardson implementados e comparados |
+
+**Nenhuma dessas escolhas é justificada por latência**, e a palavra não aparece acima de propósito: o portfólio ainda não mediu latência em lugar nenhum. As duas medições publicadas são bytes de payload e contagem de idas e voltas. Quando o benchmark em k6 existir, esta tabela ganha a coluna — e não antes.
 
 ## Requisitos arquiteturais
 
