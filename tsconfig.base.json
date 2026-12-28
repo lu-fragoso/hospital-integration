@@ -1,0 +1,40 @@
+{
+  // A base compartilhada do monorepo. Os pacotes NÃO têm `tsconfig.json`
+  // próprio: há um só `tsc --noEmit` na raiz, cruzando todos os workspaces de
+  // uma vez. É o que torna real o primeiro ganho do monorepo que a §7.7
+  // alega — "mudar um contrato e os consumidores no mesmo commit" só é
+  // verificado de graça se o compilador enxergar os dois lados na mesma
+  // execução. Com um projeto por pacote, o consumidor esquecido só quebraria
+  // na vez dele.
+  "compilerOptions": {
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "target": "ES2022",
+    "lib": ["ES2022"],
+    // A borda (NestJS, a partir da Fase 1) usa decorators. Os dois flags ficam
+    // ligados desde já para que acrescentar a borda não mude a configuração do
+    // compilador debaixo do código que já passou por ele.
+    "experimentalDecorators": true,
+    "emitDecoratorMetadata": true,
+    "strict": true,
+    // `noUncheckedIndexedAccess` não vem de `strict` e é o que impede
+    // `rows[0].code` de compilar como se a linha sempre existisse — exatamente
+    // a leitura que um teste de permissão faz sobre o resultado do Postgres.
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noImplicitOverride": true,
+    "esModuleInterop": true,
+    "allowJs": true,
+    "checkJs": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    // O repositório roda TypeScript sem passo de build: o `node` carrega os
+    // `.ts` pelo require-hook do swc e o vitest os transpila pelo vite. Então o
+    // especificador de import nomeia o arquivo que EXISTE no disco — o mesmo
+    // que o leitor abre —, e não um `.js` que nunca é emitido. Só é legal
+    // porque `build` é `tsc --noEmit`; com emissão ligada o TypeScript recusa.
+    "allowImportingTsExtensions": true,
+    "resolveJsonModule": true,
+    "types": ["node"]
+  }
+}
