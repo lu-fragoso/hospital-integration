@@ -1,0 +1,123 @@
+name: CI
+
+# Push e pull_request: o badge precisa refletir o estado do branch padrão, e um
+# PR precisa falhar antes do merge, não depois.
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      # OS REPOSITÓRIOS IRMÃOS, NO SHA PINADO. Não é conveniência: é o que
+      # transforma `docs/traceability.json` de "um número copiado" em "um
+      # número verificado". O job resolve o caminho citado dentro do
+      # `results.json` REAL do irmão e falha se divergir — e compara, byte a
+      # byte, o domínio portado com a origem dele.
+      #
+      # `path:` precisa ficar DENTRO do workspace (o actions/checkout recusa
+      # sair dele), e por isso os guardas leem a localização de uma variável de
+      # ambiente em vez de assumirem o diretório vizinho.
+      - uses: actions/checkout@v5
+        with:
+          repository: lu-fragoso/api-styles-lab
+          ref: c1ec26bd39aa50715b38302d6c2cd850f960da76
+          path: siblings/api-styles-lab
+
+      - uses: actions/checkout@v5
+        with:
+          repository: lu-fragoso/clean-vs-ddd
+          ref: 4556c8a43bc12cd03a921da63f7c5f951d5923cc
+          path: siblings/clean-vs-ddd
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      # Yarn 4 vem pelo corepack, com a versão fixada em package.json
+      # (`packageManager`) — nunca via `npm install -g yarn`.
+      - run: corepack enable
+
+      # A regra do projeto é Yarn, e um `package-lock.json` no diff significa
+      # que alguém rodou `npm install` — a partir dali há duas resoluções de
+      # dependência e só uma está versionada.
+      - name: no npm lockfile may exist
+        run: |
+          if [ -e package-lock.json ] || [ -e npm-shrinkwrap.json ]; then
+            echo "package-lock.json found: this repository is Yarn 4 only."
+            exit 1
+          fi
+
+      # --immutable falha se package.json e yarn.lock discordarem, que é
+      # exatamente o erro que só apareceria depois.
+      - run: yarn install --immutable
+
+      # O banco e o broker de verdade, pinados por digest. Os testes de
+      # permissão NÃO têm dublê e NÃO se desligam quando a infraestrutura falta:
+      # eles falham. É deliberado — uma suíte que vira `skip` sem banco é como
+      # 27 testes ficam verdes com o servidor respondendo 500.
+      - name: bring up postgres and rabbitmq
+        run: docker compose up -d --wait
+
+      # Uma conexão por migration, como o role que cada arquivo declara. A
+      # saída deste passo é a evidência de que elas não foram aplicadas como
+      # superusuário.
+      - run: yarn db:migrate
+
+      # build é `tsc --noEmit` sobre TODOS os workspaces de uma vez — é o que
+      # faz "mudar um contrato e os consumidores no mesmo commit" ser verificado
+      # de graça: um consumidor esquecido quebra aqui.
+      - run: yarn build
+
+      # REQUIRE_SIBLING_VERIFICATION=1 transforma "o irmão não está em disco" em
+      # erro. Sem ele, a verificação de rastreabilidade e a de deriva do domínio
+      # se declarariam NÃO EXECUTADAS e a suíte passaria — e "não rodou" nunca
+      # pode ser o mesmo verde que "rodou e passou".
+      - run: yarn test
+        env:
+          REQUIRE_SIBLING_VERIFICATION: '1'
+          SIBLING_API_STYLES_LAB_PATH: ${{ github.workspace }}/siblings/api-styles-lab
+          SIBLING_CLEAN_VS_DDD_PATH: ${{ github.workspace }}/siblings/clean-vs-ddd
+
+      # Os três guardas também como comando, porque o relatório de uma fase
+      # cola a saída deles e porque um guarda que só existe dentro da suíte é
+      # mais difícil de rodar sozinho quando ele é o que está vermelho.
+      - run: yarn lint:deps
+      - run: yarn check:dependency-versions
+      - run: yarn check:traceability
+        env:
+          REQUIRE_SIBLING_VERIFICATION: '1'
+          SIBLING_API_STYLES_LAB_PATH: ${{ github.workspace }}/siblings/api-styles-lab
+          SIBLING_CLEAN_VS_DDD_PATH: ${{ github.workspace }}/siblings/clean-vs-ddd
+
+      # O GUARDA DE DETERMINISMO, e ele já tem o que guardar mesmo sem
+      # `results.json` neste commit.
+      #
+      # Hoje ele responde: "a suíte reescreveu algum arquivo versionado?". Um
+      # teste que grava no repositório — um snapshot atualizado em silêncio, um
+      # artefato regenerado sem ninguém commitar — fica vermelho aqui.
+      #
+      # A partir da Fase 1 este passo é precedido pela REGENERAÇÃO dos
+      # benchmarks (`yarn benchmark:patient-history` e companhia), e aí ele
+      # passa a responder a pergunta inteira: "o número publicado ainda é o que
+      # o código produz?". O passo existe desde já para que a resposta nunca
+      # seja "ninguém sabe desde quando".
+      - name: the working tree is unchanged by the suite
+        run: git diff --exit-code
+
+      # A saída da evidência da §7.3 fica no log do CI, e não só na máquina de
+      # quem escreveu o README. Se o `JOIN` um dia passar a rodar, este passo
+      # continua verde e o teste fica vermelho — são duas coisas diferentes, e
+      # é por isso que esta linha vem DEPOIS da suíte e não no lugar dela.
+      - name: print the §7.3 evidence into the build log
+        run: yarn evidence:denied-join
+
+      - name: compose logs on failure
+        if: failure()
+        run: docker compose logs --no-color --tail 200
