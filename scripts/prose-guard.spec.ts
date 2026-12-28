@@ -1,0 +1,164 @@
+// O guarda de prosa, rodando dentro do `yarn test` e portanto no CI.
+//
+// Ele é a resposta a "prosa é onde o `git diff --exit-code` não alcança", que
+// já custou duas afirmações erradas publicadas no repositório irmão. O
+// `docs/traceability.json` é conferido contra o artefato do irmão; o README e
+// os passos do documento de arquitetura não são, e um número pode envelhecer
+// no texto sem que nada fique vermelho.
+//
+// TRÊS GUARDAS DO PRÓPRIO GUARDA, e sem eles ele é mais uma decoração verde:
+//
+//   1. divergência entre o que a prosa diz e o que a rastreabilidade diz;
+//   2. caminho ancorado que NÃO resolve;
+//   3. contagem de âncoras por arquivo, PINADA — porque um regex que parasse
+//      de casar passaria verde varrendo zero âncora, que é a pior forma de
+//      verde que existe.
+//
+// E a fixture negativa: `scripts/fixtures/prose/anchor-that-lies.md`, sobre a
+// qual o guarda TEM que falhar.
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import {
+  PROSE_FILES,
+  anchorRoot,
+  asProse,
+  extractAnchors,
+  findMismatches,
+  readProseFiles,
+} from './prose-guard.ts'
+import { loadTraceability } from './traceability.ts'
+
+const REPOSITORY_ROOT = process.cwd()
+const document = loadTraceability(REPOSITORY_ROOT)
+const root = anchorRoot(document)
+const proseFiles = readProseFiles(REPOSITORY_ROOT)
+const anchors = proseFiles.flatMap((file) => extractAnchors(file.file, file.markdown))
+
+/**
+ * Quantas âncoras cada arquivo de prosa tem HOJE — contagem EXATA, não piso.
+ *
+ * Exata porque as duas direções importam. Para baixo: um regex que parasse de
+ * casar devolveria zero divergências e ficaria verde sem conferir nada. Para
+ * cima: uma âncora nova é um número novo publicado, e isso é um ato deliberado
+ * que tem de aparecer num diff de teste.
+ *
+ * Os quatro arquivos com `0` não são omissão: eles não publicam número vindo
+ * de medição. A LIMITAÇÃO declarada do guarda é essa mesma — um número escrito
+ * SEM âncora passa intacto, e a mitigação é de redação, não de ferramenta.
+ */
+const ANCHORS_BY_FILE: Readonly<Record<string, number>> = {
+  'README.md': 11,
+  'docs/arquitetura/index.md': 0,
+  'docs/arquitetura/01-visualizacao-de-negocio.md': 0,
+  'docs/arquitetura/02-condutores-arquiteturais.md': 0,
+  'docs/arquitetura/03-estilo-arquitetural.md': 0,
+  'docs/arquitetura/04-plataforma-tecnologica.md': 0,
+}
+
+describe('the prose guard scans what it says it scans', () => {
+  it('knows the prose files by a literal list, not a glob', () => {
+    // Uma glob que deixasse de casar por causa de um rename passaria verde
+    // varrendo nada.
+    expect([...PROSE_FILES]).toEqual(Object.keys(ANCHORS_BY_FILE))
+    expect(proseFiles.map((file) => file.file)).toEqual([...PROSE_FILES])
+  })
+
+  it('finds exactly the pinned number of anchors in each file', () => {
+    const counted = Object.fromEntries(
+      proseFiles.map((file) => [file.file, extractAnchors(file.file, file.markdown).length]),
+    )
+    expect(counted).toEqual(ANCHORS_BY_FILE)
+  })
+
+  it('reads every prose file as non-empty text', () => {
+    for (const file of proseFiles) {
+      expect(file.markdown.length, file.file).toBeGreaterThan(200)
+    }
+  })
+})
+
+describe('every anchored number matches the traceability file', () => {
+  it('finds no mismatch in the real prose', () => {
+    // A mensagem é construída antes da asserção para que uma falha diga QUAL
+    // número divergiu, em que arquivo, e o que a rastreabilidade de fato traz.
+    expect(
+      findMismatches(anchors, root).map(
+        (mismatch) =>
+          `${mismatch.file} says ${mismatch.written} for hi:${mismatch.path}, ` +
+          `traceability says ${mismatch.actual}`,
+      ),
+    ).toEqual([])
+  })
+
+  it('resolves every anchored path', () => {
+    for (const anchor of anchors) {
+      expect(() => findMismatches([anchor], root), anchor.path).not.toThrow()
+    }
+  })
+})
+
+describe('the guard goes red on the fixture that lies', () => {
+  const fixture = readFileSync(
+    join(REPOSITORY_ROOT, 'scripts', 'fixtures', 'prose', 'anchor-that-lies.md'),
+    'utf8',
+  )
+  const extracted = extractAnchors('fixture.md', fixture)
+
+  it('extracts both fixture anchors', () => {
+    // Se o regex parasse de casar, os dois testes seguintes passariam verdes
+    // sem ter conferido nada — o modo de falha que a fixture existe para
+    // tornar visível.
+    expect(extracted).toEqual([
+      {
+        file: 'fixture.md',
+        written: '9999',
+        path: 'decisions[transport.prescription.grpc].value',
+      },
+      {
+        file: 'fixture.md',
+        written: '3',
+        path: 'decisions[transport.exam-composed-view.graphql].fieldThatNeverExisted',
+      },
+    ])
+  })
+
+  it('reports the wrong number as a mismatch, naming both values', () => {
+    const lying = extracted.filter((anchor) => anchor.written === '9999')
+    const mismatches = findMismatches(lying, root)
+    expect(mismatches).toHaveLength(1)
+    expect(mismatches[0]?.written).toBe('9999')
+    expect(mismatches[0]?.actual).toBe('0.3892')
+  })
+
+  it('throws on the anchor whose path does not resolve', () => {
+    const broken = extracted.filter((anchor) => anchor.path.includes('fieldThatNeverExisted'))
+    expect(() => findMismatches(broken, root)).toThrow(/does not resolve/)
+    expect(() => findMismatches(broken, root)).toThrow(/fieldThatNeverExisted/)
+  })
+})
+
+describe('the anchor syntax itself', () => {
+  it('reads a value, a path, and tolerates a line break between them', () => {
+    expect(extractAnchors('x.md', 'A razão foi `0.3892`\n<!-- hi:decisions[a.b].value -->.')).toEqual(
+      [{ file: 'x.md', written: '0.3892', path: 'decisions[a.b].value' }],
+    )
+  })
+
+  it('ignores a comment that is not an anchor and a number that has none', () => {
+    expect(extractAnchors('x.md', 'A razão foi `0.3892`.')).toEqual([])
+    expect(extractAnchors('x.md', '`0.3892` <!-- not an anchor -->')).toEqual([])
+    // ESTA é a limitação declarada do guarda, exercitada para que seja uma
+    // decisão e não um descuido: um número SEM âncora passa intacto. A
+    // mitigação é de redação, não de ferramenta.
+  })
+
+  it('renders a leaf as prose and refuses an object', () => {
+    expect(asProse(0.3892)).toBe('0.3892')
+    expect(asProse(5)).toBe('5')
+    expect(asProse(['a', 'b'])).toBe('a, b')
+    // Ancorar um objeto inteiro faria o guarda comparar formatação em vez de
+    // número, e uma falha dele deixaria de significar "a prosa mentiu".
+    expect(() => asProse({ value: 1 })).toThrow(/no prose form/)
+  })
+})

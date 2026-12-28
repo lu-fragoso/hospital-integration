@@ -41,3 +41,8 @@ pnpm-debug.log*
 # sistema operacional
 .DS_Store
 Thumbs.db
+
+# repositorios irmaos, trazidos pelo CI para dentro do workspace porque o
+# actions/checkout recusa sair dele. Nunca versionados: o que fixa a versao
+# deles e o SHA em docs/traceability.json.
+siblings/

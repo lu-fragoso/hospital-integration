@@ -1,0 +1,40 @@
+# LF no repositório e no working tree, em qualquer sistema.
+#
+# Copiado dos repositórios irmãos com o comentário, porque a razão continua
+# valendo aqui — e aqui ela vale mais que nas três vezes anteriores. O que isto
+# garante: nenhum blob com CRLF entra no repositório, venha de que máquina vier.
+#
+# Importa por três motivos, e os dois primeiros são novos deste repositório:
+#
+# 1. As migrations SQL são aplicadas por um runner que as lê do disco e as
+#    identifica por `sha256` do conteúdo (ver `packages/persistence/src/runner.ts`).
+#    Um arquivo que muda de forma conforme o sistema de quem commitou muda o
+#    hash e faz o runner acusar deriva onde não houve nenhuma.
+# 2. Os arquivos `.proto` em `packages/contracts/proto/` são contrato entre
+#    processos. CRLF dentro de um `.proto` não quebra o parser, mas quebra
+#    qualquer comparação de conteúdo entre o que está versionado e o que está
+#    dentro da imagem Docker.
+# 3. A partir da Fase 1, `benchmark/*/results.json` é regenerado e comparado com
+#    o arquivo versionado por `git diff --exit-code`. Um artefato cuja forma
+#    depende do sistema operacional tira o sentido dessa comparação.
+#
+# Por isso este arquivo existe desde o PRIMEIRO commit de código, e não é
+# acrescentado depois — a história precisa ser homogênea para que os guardas de
+# diff signifiquem a mesma coisa em qualquer máquina.
+#
+# O que isto NÃO conserta, dito para o comentário não prometer demais: o guarda
+# do CI roda em `ubuntu-latest`, onde `core.autocrlf` já é `false`. E mesmo com
+# `core.autocrlf=true` num Windows, `git diff --exit-code` devolve 0 quando um
+# arquivo saído com CRLF é reescrito em LF — foi testado no repo irmão. Quem
+# mudaria de ideia com isso é o `git status`, não o guarda.
+* text=auto eol=lf
+
+# Binários: nunca normalizar.
+*.png binary
+*.jpg binary
+*.gif binary
+*.pdf binary
+
+# O release do Yarn é versionado (é assim que o Corepack o encontra) e não deve
+# ser normalizado nem aparecer em diff de revisão.
+.yarn/releases/** binary linguist-vendored

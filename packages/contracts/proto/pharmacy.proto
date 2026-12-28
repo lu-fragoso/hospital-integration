@@ -1,0 +1,65 @@
+// O contrato de comando EHR -> Pharmacy.
+//
+// ESCOPO DELIBERADO: só os dois passos para a frente que a Fase 1 consome
+// (`ReserveStock` e `ConfirmDispensation`). As compensações `ReleaseReservation`
+// e `CancelDispensation` são da Fase 2 e NÃO estão aqui — contrato para passo
+// que ainda não foi construído é especulação, e o próprio ganho do monorepo
+// (mudar contrato e consumidores no mesmo commit) torna a antecipação
+// desnecessária. O mesmo vale para `laboratory`: não existe `.proto` dele neste
+// commit porque não existe serviço dele.
+//
+// POR QUE gRPC AQUI, e a frase é conferida por `scripts/check-traceability.ts`:
+// contrato forte, geração de stub e payload binário menor. A razão medida no
+// `api-styles-lab` é de BYTES, não de latência — ver `docs/traceability.json`,
+// decisão `transport.prescription.grpc`.
+//
+// NUMERAÇÃO DE CAMPO é contrato de fio e está pinada em
+// `packages/contracts/pharmacy-proto.spec.ts`. Renumerar um campo em silêncio
+// quebra todo consumidor já implantado, e um teste que lê o `.proto` é mais
+// barato que descobrir isso em produção.
+syntax = "proto3";
+
+package hospital.pharmacy.v1;
+
+// Comandos que a Farmácia aceita do Prontuário. Um comando, não um recurso: é
+// a razão da escolha de gRPC para este fluxo (§7.1).
+service PharmacyCommandService {
+  // S2 da saga de prescrição. Idempotente por `saga_id` + `step`: reenviar o
+  // mesmo comando não reserva duas vezes.
+  rpc ReserveStock(ReserveStockRequest) returns (ReserveStockResponse);
+
+  // S3 da saga de prescrição. Consome uma reserva existente.
+  rpc ConfirmDispensation(ConfirmDispensationRequest) returns (ConfirmDispensationResponse);
+}
+
+// Uma linha de medicamento da prescrição, do ponto de vista do estoque.
+message RequestedItem {
+  // Identificador do medicamento no catálogo compartilhado (`MED-00001`).
+  string medication_id = 1;
+  // Unidades pedidas. Inteiro: meia caixa não existe no estoque.
+  uint32 quantity = 2;
+}
+
+message ReserveStockRequest {
+  // `SAGA-00001`. Chave de correlação e de idempotência.
+  string saga_id = 1;
+  // `PRE-00001`. A prescrição que originou o comando.
+  string prescription_id = 2;
+  repeated RequestedItem items = 3;
+}
+
+message ReserveStockResponse {
+  // `RSV-00001` quando a reserva foi criada.
+  string reservation_id = 1;
+}
+
+message ConfirmDispensationRequest {
+  string saga_id = 1;
+  // A reserva devolvida por `ReserveStock`.
+  string reservation_id = 2;
+}
+
+message ConfirmDispensationResponse {
+  // `DSP-00001`.
+  string dispensation_id = 1;
+}

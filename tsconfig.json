@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.base.json",
+  "include": [
+    "packages/**/*",
+    "scripts/**/*",
+    "tools/**/*",
+    "vitest.config.ts",
+    ".dependency-cruiser.js"
+  ],
+  // As fixtures negativas existem para FALHAR num guarda. As do
+  // dependency-cruiser violam a regra de dependência de propósito; se o `tsc`
+  // as lesse, o `yarn build` ficaria vermelho por causa de código cuja função é
+  // ficar vermelho em outro lugar. As de `package.json` conflitante não são
+  // TypeScript, mas ficam na mesma exclusão para que a fronteira seja uma só.
+  "exclude": ["scripts/fixtures/**", "node_modules", "**/node_modules"]
+}

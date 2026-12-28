@@ -1,0 +1,190 @@
+{
+  "$comment": [
+    "RASTREABILIDADE MECANIZADA ENTRE REPOSITORIOS.",
+    "Cada decisao deste repositorio que alega vir de uma medicao feita noutro",
+    "aparece aqui com o SHA do irmao, o arquivo de artefato e o caminho dentro",
+    "dele. 'scripts/check-traceability.ts' resolve esse caminho no artefato REAL",
+    "do irmao, no commit pinado, e falha se o numero divergir. Copiar um numero",
+    "para a prosa e esquece-lo e como duas afirmacoes erradas sobreviveram no",
+    "repositorio irmao.",
+    "",
+    "AS DECISOES SEM MEDICAO ESTAO AQUI TAMBEM, e e isso que faz deste arquivo",
+    "rastreabilidade em vez de vitrine. Um arquivo que lista so o que tem lastro",
+    "e propaganda. Os status 'unmeasured', 'convention' e 'pending-sibling'",
+    "obrigam o README a dizer o que e cada caso, e o guarda confere a LINHA.",
+    "",
+    "Este arquivo e versionado em ASCII de proposito: ele e lido por script, por",
+    "diff e por humano, e acento aqui nao acrescenta nada. A prosa em portugues",
+    "mora no README e em docs/."
+  ],
+  "pinnedSiblings": {
+    "api-styles-lab": {
+      "repository": "https://github.com/lu-fragoso/api-styles-lab",
+      "commit": "c1ec26bd39aa50715b38302d6c2cd850f960da76",
+      "describes": "medicao de estilo de API: payload, idas e voltas, notificacao e latencia"
+    },
+    "clean-vs-ddd": {
+      "repository": "https://github.com/lu-fragoso/clean-vs-ddd",
+      "commit": "4556c8a43bc12cd03a921da63f7c5f951d5923cc",
+      "describes": "o modelo de prescricao em forma DDD, que este repositorio porta"
+    },
+    "micro-frontends-4-ways": {
+      "repository": "https://github.com/lu-fragoso/micro-frontends-4-ways",
+      "commit": "0449aab8f5b606359c52412e9dcfb213b40acd99",
+      "describes": "formas de integracao de micro frontends; tres dos seis artefatos construidos"
+    }
+  },
+  "decisions": {
+    "transport.prescription.grpc": {
+      "decision": "The prescription command EHR -> Pharmacy travels over gRPC",
+      "status": "measured",
+      "rationale": "contrato forte, geracao de stub e payload binario menor",
+      "sibling": {
+        "repo": "api-styles-lab",
+        "artifact": "benchmark/payload/results.json",
+        "path": "scenarios[1].ratio"
+      },
+      "value": 0.3892,
+      "derived": {
+        "timesSmaller": {
+          "op": "inverse",
+          "round": 2,
+          "value": 2.57,
+          "means": "o payload gRPC e 2,57x menor que o REST no cenario de 50 exames, sem compressao"
+        }
+      },
+      "companions": {
+        "scenarioARatio": { "path": "scenarios[0].ratio", "value": 0.337 }
+      },
+      "caveats": {
+        "gzip": {
+          "text": "sob gzip nos dois lados a vantagem cai para 1,22x, e o gateway VAI comprimir",
+          "path": "scenarios[1].gzipRatio",
+          "value": 0.8229,
+          "derived": { "timesSmaller": { "op": "inverse", "round": 2, "value": 1.22 } }
+        },
+        "bytesNotLatency": {
+          "text": "a medicao e de BYTES. Latencia e outro artefato e outra conclusao",
+          "path": null,
+          "value": null
+        },
+        "latencyContradicts": {
+          "text": "o irmao mediu latencia depois, e ela NAO sustenta gRPC: naquela bancada o gRPC tem a maior mediana em todas as comparacoes de p50 de que participa. A afirmacao e ordinal por regra do proprio artefato, por isso nao ha numero ancorado aqui",
+          "path": null,
+          "value": null
+        }
+      },
+      "forbiddenInReadmeLine": ["latencia", "latência", "rapid", "veloc"],
+      "readmeMarker": "traceability:transport.prescription.grpc"
+    },
+    "transport.exam-composed-view.graphql": {
+      "decision": "The composed view of an exam is served over GraphQL, inside the Laboratory",
+      "status": "measured",
+      "rationale": "uma ida e volta no lugar de cinco para montar a mesma visao",
+      "sibling": {
+        "repo": "api-styles-lab",
+        "artifact": "benchmark/roundtrips/results.json",
+        "path": "httpRoundtrips.rest"
+      },
+      "value": 5,
+      "companions": {
+        "graphqlRoundtrips": { "path": "httpRoundtrips.graphql", "value": 1 }
+      },
+      "caveats": {
+        "sortingBias": {
+          "text": "1787 dos 3042 bytes do lado REST existem porque o nivel 2 do lab nao tem parametro de ordenacao. A vantagem de BYTES nao e propriedade do estilo",
+          "path": "bytes.missingSortOverheadBytes",
+          "value": 1787
+        },
+        "withoutBias": {
+          "text": "tirado o vies, seriam 485 B do lado REST contra 500 B do GraphQL",
+          "path": "bytes.restWithOnlyRequestedFields",
+          "value": 485
+        },
+        "nPlusOne": {
+          "text": "o GraphQL cobra N+1: 51 chamadas de repositorio para listar 50 exames, 2 com DataLoader. O laboratorio nasce com DataLoader por causa disso",
+          "path": "repositoryCalls.listWithNestedPatient.graphqlWithoutLoader.total",
+          "value": 51
+        }
+      },
+      "readmeMarker": "traceability:transport.exam-composed-view.graphql"
+    },
+    "transport.exam-notification.websocket": {
+      "decision": "The Laboratory pushes 'result ready' over WebSocket",
+      "status": "measured",
+      "rationale": "o custo de descobrir uma mudanca de estado perguntando em ciclo",
+      "sibling": {
+        "repo": "api-styles-lab",
+        "artifact": "benchmark/notification/results.json",
+        "path": "headline.requestRatio"
+      },
+      "value": 0.125,
+      "companions": {
+        "pollingRequests": { "path": "headline.polling.requests", "value": 24 },
+        "pushMessages": { "path": "headline.push.messages", "value": 3 },
+        "wastedRequestShare": { "path": "headline.polling.wastedRequestShare", "value": 0.8333 }
+      },
+      "caveats": {
+        "unitIsCycles": {
+          "text": "a unidade e o CICLO de polling, nao o milissegundo. O artefato e determinista por nao conter relogio, e nada nele responde sobre tempo de parede",
+          "path": null,
+          "value": null
+        },
+        "oneClient": {
+          "text": "um cliente, um intervalo de polling de um ciclo. Fan-out e intervalo maior mudam a conta, e o proprio artefato tem uma varredura de intervalos",
+          "path": "headline.clients",
+          "value": 1
+        }
+      },
+      "readmeMarker": "traceability:transport.exam-notification.websocket",
+      "supersedes": {
+        "wasStatus": "unmeasured",
+        "note": "O plano de 24/12 registrou esta linha como SEM LASTRO, porque o Plano 4 do lab irmao estava escrito e nao executado. Ele foi executado desde entao, no commit pinado acima. A linha subiu de 'ainda nao medido' para medida, com as ressalvas coladas."
+      }
+    },
+    "transport.patient-sync.rest": {
+      "decision": "Patient registry and synchronisation stay on REST",
+      "status": "convention",
+      "rationale": "recurso identificavel por URL, CRUD puro, previsibilidade para quem integra depois",
+      "readmeMarker": "traceability:transport.patient-sync.rest"
+    },
+    "persistence.logical-separation": {
+      "decision": "One Postgres instance, one schema and one role per service, no cross grant",
+      "status": "convention",
+      "rationale": "a distincao logico x fisico do material da disciplina; tres instancias seriam complexidade acidental sem gatilho que a justifique",
+      "readmeMarker": "traceability:persistence.logical-separation"
+    },
+    "saga.variant-comparison": {
+      "decision": "Orchestration and choreography are compared by debuggability, not by adjective",
+      "status": "unmeasured",
+      "rationale": "a metrica da §7.2: passos para rastrear uma saga falha, e quem precisa conhecer quem",
+      "plannedArtifact": "benchmark/saga-debuggability/results.json",
+      "plannedPhase": "Fase 2",
+      "readmeMarker": "traceability:saga.variant-comparison"
+    },
+    "frontend.integration-form": {
+      "decision": "The micro frontend integration form is chosen by this context, not by a winner elected elsewhere",
+      "status": "pending-sibling",
+      "rationale": "o shell precisa hospedar React e Vue, o deploy de um MFE nao pode exigir rebuild do shell, e a equipe e uma so",
+      "sibling": {
+        "repo": "micro-frontends-4-ways",
+        "artifact": null,
+        "path": null
+      },
+      "whyPending": "O lab irmao tem tres dos seis artefatos construidos e NENHUM ADR. O plano dele declara que o ADR vai delimitar contexto em vez de eleger vencedor, entao a citacao que a §7.6 pede e uma que a fonte se recusa a produzir.",
+      "readmeMarker": "traceability:frontend.integration-form"
+    },
+    "domain.prescription": {
+      "decision": "The Prescription aggregate is the one produced in clean-vs-ddd, ported with drift verification",
+      "status": "ported",
+      "rationale": "a §6.1 diz que o modelo produzido la roda aqui, e os dois sao repositorios git independentes",
+      "sibling": {
+        "repo": "clean-vs-ddd",
+        "artifact": "02-ddd/domain",
+        "path": null
+      },
+      "portedTo": "packages/domain/src",
+      "readmeMarker": "traceability:domain.prescription"
+    }
+  }
+}
