@@ -1,0 +1,111 @@
+// O guarda barato contra o documento de arquitetura descolar do repositório.
+//
+// Treze passos escritos DURANTE o projeto têm um modo de falha próprio: um
+// passo marcado "pronto" que, na verdade, ficou pela metade. O índice vira um
+// relatório de progresso que ninguém confere, e é exatamente a classe de
+// afirmação que este projeto já publicou errada duas vezes.
+//
+// Três checagens, e as três são sobre coerência entre o índice e os arquivos:
+// um passo "Pronto" existe, não contém marcador de pendência, e um arquivo que
+// exista está declarado no índice.
+//
+// O guarda que cruza nomes de serviço dos passos 6 e 12 com o
+// `docker-compose.yml` NÃO está aqui, e a ausência é declarada no próprio
+// índice: não existe passo 6 nem serviço de aplicação neste commit, e um
+// guarda que cruza duas listas vazias passa verde sem conferir nada.
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+
+const REPOSITORY_ROOT = process.cwd()
+const DIRECTORY = 'docs/arquitetura'
+const index = readFileSync(join(REPOSITORY_ROOT, DIRECTORY, 'index.md'), 'utf8')
+
+/**
+ * Os passos marcados `Pronto` hoje, e o arquivo de cada um. Pino literal: um
+ * passo que deixe de estar pronto é um ato deliberado, e um arquivo renomeado
+ * sem atualizar o índice é o começo do descolamento que este guarda existe
+ * para pegar.
+ */
+const READY_STEPS: Readonly<Record<string, string>> = {
+  '1': '01-visualizacao-de-negocio.md',
+  '2': '02-condutores-arquiteturais.md',
+  '3': '03-estilo-arquitetural.md',
+  '4': '04-plataforma-tecnologica.md',
+}
+
+/**
+ * Os marcadores de pendência, como EXPRESSÕES e não como substrings.
+ *
+ * `TODO` é sensível a maiúsculas e tem fronteira de palavra por um motivo que
+ * só aparece num repositório em português: `todo mundo`, `todos os workspaces`
+ * e `todo serviço` contêm "todo". Um guarda que casasse substring ficaria
+ * vermelho sobre prosa correta — e guarda que pune a prosa certa é desligado
+ * em duas semanas, que é como um guarda deixa de proteger.
+ */
+const PENDING_MARKERS: readonly { readonly name: string; readonly pattern: RegExp }[] = [
+  { name: 'TODO', pattern: /\bTODO\b/ },
+  { name: 'TBD', pattern: /\bTBD\b/ },
+  { name: 'FIXME', pattern: /\bFIXME\b/ },
+  { name: 'XXX', pattern: /\bXXX\b/ },
+  { name: 'a escrever', pattern: /\ba escrever\b/i },
+  { name: 'em branco', pattern: /\bem branco\b/i },
+]
+
+describe('the index and the files agree', () => {
+  it('lists all thirteen steps', () => {
+    for (let step = 1; step <= 13; step += 1) {
+      expect(index, `step ${step}`).toMatch(new RegExp(`^\\| ${step} \\|`, 'm'))
+    }
+  })
+
+  it('has a file for every step the index calls ready', () => {
+    for (const [step, file] of Object.entries(READY_STEPS)) {
+      expect(existsSync(join(REPOSITORY_ROOT, DIRECTORY, file)), `step ${step}`).toBe(true)
+    }
+  })
+
+  it('declares every file that exists, so nothing is written and forgotten', () => {
+    const onDisk = readdirSync(join(REPOSITORY_ROOT, DIRECTORY))
+      .filter((entry) => entry.endsWith('.md') && entry !== 'index.md')
+      .sort()
+    expect(onDisk).toEqual(Object.values(READY_STEPS).sort())
+  })
+})
+
+describe('a step marked ready carries no pending marker', () => {
+  it('scans every ready step, and there are four of them', () => {
+    // O piso da varredura: sem ele, um filtro que parasse de casar deixaria
+    // este bloco verde tendo lido zero arquivos.
+    expect(Object.keys(READY_STEPS)).toHaveLength(4)
+  })
+
+  it('finds no TODO, TBD, FIXME or "a escrever" in any of them', () => {
+    for (const [step, file] of Object.entries(READY_STEPS)) {
+      const text = readFileSync(join(REPOSITORY_ROOT, DIRECTORY, file), 'utf8')
+      for (const marker of PENDING_MARKERS) {
+        expect(text, `step ${step} / ${marker.name}`).not.toMatch(marker.pattern)
+      }
+    }
+  })
+
+  it('CONSTRUCTED FAILURE: the scan catches a pending marker when there is one', () => {
+    // A falha construída. Sem ela, os `not.toMatch` acima passariam igualmente
+    // sobre texto vazio ou sobre uma lista de marcadores errada.
+    const pretend = '## Passo 9\n\nTODO: escrever a seção de segurança.\n'
+    expect(PENDING_MARKERS.some((marker) => marker.pattern.test(pretend))).toBe(true)
+  })
+
+  it('CONTROL: the scan does not fire on ordinary Portuguese prose', () => {
+    // O outro lado da falha construída: `todo mundo` e `todos os serviços` não
+    // são pendência. Sem este controle, a correção óbvia para o falso positivo
+    // seria reescrever a prosa em vez de corrigir o guarda.
+    const prose = 'todo mundo conhece todos os serviços, e todo serviço tem dono.'
+    expect(PENDING_MARKERS.some((marker) => marker.pattern.test(prose))).toBe(false)
+  })
+
+  it('says, in the index, which step is ready and which is not written', () => {
+    expect(index).toContain('**Pronto**')
+    expect(index).toContain('Não escrito')
+  })
+})
