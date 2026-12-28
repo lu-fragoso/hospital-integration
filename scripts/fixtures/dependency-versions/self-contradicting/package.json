@@ -1,0 +1,11 @@
+{
+  "name": "@fixture/self-contradicting",
+  "version": "0.0.0",
+  "private": true,
+  "dependencies": {
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "pg": "^7.0.0"
+  }
+}

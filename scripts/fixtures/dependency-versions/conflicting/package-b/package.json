@@ -1,0 +1,11 @@
+{
+  "name": "@fixture/package-b",
+  "version": "0.0.0",
+  "private": true,
+  "dependencies": {
+    "pg": "^8.0.0"
+  },
+  "devDependencies": {
+    "vitest": "^5.1.2"
+  }
+}

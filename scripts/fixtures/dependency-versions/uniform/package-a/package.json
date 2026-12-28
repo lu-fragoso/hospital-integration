@@ -1,0 +1,8 @@
+{
+  "name": "@fixture/uniform-a",
+  "version": "0.0.0",
+  "private": true,
+  "dependencies": {
+    "pg": "^8.23.1"
+  }
+}
