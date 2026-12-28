@@ -1,0 +1,12 @@
+{
+  "name": "@hospital/persistence",
+  "version": "0.1.0",
+  "private": true,
+  "type": "commonjs",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "dependencies": {
+    "pg": "^8.23.1"
+  }
+}

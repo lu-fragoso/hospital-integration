@@ -1,0 +1,101 @@
+# `docker compose up -d` sobe a infraestrutura que a Fase 0 alega ter: um
+# Postgres e um RabbitMQ, os dois de verdade e os dois pinados por digest.
+#
+# DEPOIS DE SUBIR, as migrations são aplicadas da máquina:
+#
+#     docker compose up -d
+#     yarn db:migrate          # uma conexão por migration, como o role declarado
+#     yarn evidence:denied-join
+#
+# O terceiro comando é o que esta fase existe para mostrar: o Postgres recusando
+# uma leitura que atravessa dois serviços, ANTES de qualquer arquitetura ser
+# proposta para justificar a recusa (§7.3).
+#
+# ───────────────────────────────────────────────────────────────────────────
+# PINAGEM POR DIGEST, NUNCA POR TAG MÓVEL.
+#
+# `postgres:17-alpine` é um ponteiro: ele aponta para uma imagem hoje e para
+# outra no mês que vem, sem que uma linha deste arquivo mude. Um `results.json`
+# versionado medido contra a imagem de hoje passa a ser comparado contra a de
+# amanhã, e o guarda de diff do CI acusa uma diferença que ninguém introduziu.
+# As duas tags ficam escritas ao lado do digest porque digest não é legível —
+# a tag diz o que é, o digest diz qual.
+#
+#   postgres:17-alpine   -> PostgreSQL 17.12
+#   rabbitmq:4-alpine    -> RabbitMQ 4.4.2
+#
+# ───────────────────────────────────────────────────────────────────────────
+# SOBRE OS PERFIS `dev` E `test`, QUE NÃO ESTÃO AQUI.
+#
+# O plano da Fase 0 pede perfis `default`, `dev` e `test`. Eles não foram
+# declarados, e a ausência é uma decisão e não um esquecimento:
+#
+#   * o perfil `dev` existe para EXPOR AO HOST as portas internas dos serviços
+#     (`ehr` 4010, `pharmacy` 4020, …), de modo que "o gateway é a única
+#     entrada" (§7.5) fique verificável com um `curl` que não conecta. Nenhum
+#     desses serviços existe neste commit. Um perfil declarado sem membro é uma
+#     promessa, e este repositório trata promessa sem lastro como defeito — é
+#     literalmente o que a Fase 0 está corrigindo no README;
+#   * o perfil `test` existe como fallback nominal caso `testcontainers` não
+#     funcione no Docker do Windows. Ele subiria uma segunda instância,
+#     efêmera, para o CI. Subir uma segunda instância AGORA criaria dois
+#     caminhos — o que o desenvolvedor roda e o que o CI roda — e "superfície
+#     divergindo entre dois caminhos" é a quarta falha que este projeto já
+#     cometeu. Enquanto um banco só atende aos dois, ele atende aos dois.
+#
+# Os dois entram na fase que tiver o que pôr dentro deles.
+#
+# ───────────────────────────────────────────────────────────────────────────
+# PORTAS. Faixa 4xxxx, para não colidir com o `api-styles-lab` (3000–3030) nem
+# com o `micro-frontends-4-ways` (8000–8052) — os três sobem ao mesmo tempo de
+# propósito —, nem com um Postgres já instalado na máquina (5432).
+#
+# CREDENCIAIS. `env/credentials.env` é lido pelos containers E pela aplicação,
+# e por isso usa exatamente os nomes que as imagens oficiais consomem
+# (`POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`,
+# `RABBITMQ_DEFAULT_USER`, `RABBITMQ_DEFAULT_PASS`). Um segundo arquivo com os
+# mesmos valores sob outros nomes é como os dois lados passam a discordar.
+# São credenciais de fixture, para dados sintéticos; não há vault, e isso está
+# declarado no README.
+services:
+  postgres:
+    image: postgres@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    env_file:
+      - ./env/credentials.env
+    ports:
+      - '45432:5432'
+    # O HEALTHCHECK NÃO É ZELO. Sem ele, qualquer coisa que dependa do banco
+    # sobe assim que o CONTAINER existe, que é antes de o Postgres aceitar
+    # conexão — e o `yarn db:migrate` morre com ECONNREFUSED numa corrida que
+    # só aparece em máquina fria e no CI. É também o que o passo do CI espera
+    # antes de migrar.
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+
+  rabbitmq:
+    image: rabbitmq@sha256:6b36488af8179e0b1abf9141d6997abfb01001e10942beca17944a019f3e398c
+    env_file:
+      - ./env/credentials.env
+    ports:
+      - '45672:5672'
+    # `check_running` responde depois que o nó está de pé; `check_port_connectivity`
+    # responde depois que ele ACEITA CONEXÃO AMQP, que é o que o publicador
+    # precisa. Os dois juntos distinguem "o Erlang subiu" de "o broker atende".
+    healthcheck:
+      test: ['CMD-SHELL', 'rabbitmq-diagnostics -q check_running && rabbitmq-diagnostics -q check_port_connectivity']
+      interval: 5s
+      timeout: 10s
+      retries: 30
+      start_period: 15s
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+
+volumes:
+  postgres-data:
+  rabbitmq-data:
