@@ -1,0 +1,39 @@
+# A SOBREPOSIÇÃO DE DESENVOLVIMENTO — e ela muda UMA coisa: publica ao host as
+# portas internas dos serviços.
+#
+#     docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
+#
+# POR QUE ELA EXISTE. No arquivo padrão, `ehr` e `pharmacy` escutam dentro da
+# rede do compose e não publicam porta nenhuma. É assim que "o gateway é a
+# única entrada" (§7.5) deixa de ser uma frase e vira um comando que falha:
+#
+#     curl http://localhost:4010/health     # não conecta
+#
+# Mas uma demonstração rodada do host — `yarn demo:prescription` — precisa
+# alcançá-los. Em vez de abrir as portas sempre (e perder a prova) ou nunca (e
+# perder a demonstração), a abertura é um ato explícito, num arquivo cujo nome
+# diz o que ele é.
+#
+# POR QUE NÃO É UM PERFIL. Perfil do Compose seleciona SERVIÇO, não mapeamento
+# de porta. Fazer isto com perfil exigiria declarar `ehr` duas vezes — uma com
+# porta, outra sem —, e as duas subiriam contra o mesmo banco e a mesma fila:
+# duas cópias do mesmo serviço, para publicar uma porta. A sobreposição é o
+# mecanismo que o Compose oferece para exatamente este caso.
+#
+# PORTAS. Iguais por dentro e por fora, para que a URL do README seja a URL de
+# verdade: 4010 (REST do Prontuário), 4020 (REST da Farmácia) e 4021 (gRPC da
+# Farmácia). A faixa 4xxx é a do plano, escolhida para não colidir com o
+# `api-styles-lab` (3000–3030) nem com o `micro-frontends-4-ways` (8000–8052).
+services:
+  ehr:
+    ports:
+      - '4010:4010'
+
+  pharmacy:
+    ports:
+      - '4020:4020'
+      # A porta gRPC é publicada junto porque é por ela que um cliente externo
+      # — `grpcurl`, um teste de contrato — alcançaria o comando. Nada do
+      # repositório a usa de fora hoje; ela está aqui para que a sobreposição
+      # exponha o serviço INTEIRO e não metade dele.
+      - '4021:4021'

@@ -29,12 +29,12 @@ const FIXTURES = 'scripts/fixtures/dependency-versions'
 /**
  * Quantos `package.json` a varredura tem de encontrar, no mínimo.
  *
- * Hoje são quatro: a raiz e os três pacotes. O número sobe quando um pacote
- * novo entrar, no mesmo commit — e é por isso que ele é um literal e não uma
+ * Hoje são sete: a raiz, os dois serviços e os quatro pacotes. O número sobe
+ * quando um pacote novo entrar, no mesmo commit — e é por isso que ele é um literal e não uma
  * contagem derivada da própria varredura, que concordaria consigo mesma mesmo
  * tendo lido nada.
  */
-const MINIMUM_MANIFESTS = 4
+const MINIMUM_MANIFESTS = 7
 
 const manifests = readWorkspaceManifests(REPOSITORY_ROOT)
 
@@ -46,8 +46,11 @@ describe('the scan reads what it says it reads', () => {
   it('finds the root and every package that exists today', () => {
     expect(manifests.map((manifest) => manifest.path)).toEqual([
       'package.json',
+      'apps/ehr/package.json',
+      'apps/pharmacy/package.json',
       'packages/contracts/package.json',
       'packages/domain/package.json',
+      'packages/messaging/package.json',
       'packages/persistence/package.json',
     ])
   })

@@ -25,6 +25,20 @@ export default defineConfig({
     // intermitente que o plano proíbe.
     testTimeout: 120_000,
     hookTimeout: 120_000,
+    // ARQUIVOS EM SÉRIE, E A RAZÃO É ESTRUTURAL.
+    //
+    // Há UM Postgres e UM RabbitMQ, e a partir da Fase 1 vários specs os
+    // ESCREVEM: eles emitem prescrições, reservam estoque, e alguns devolvem o
+    // banco ao estado do seed para poder asserir valores literais. Dois
+    // arquivos fazendo isso ao mesmo tempo veriam o estado um do outro, e a
+    // suíte passaria a falhar de vez em quando — intermitência, que é
+    // exatamente o que este repositório não tem.
+    //
+    // A alternativa seria um banco por arquivo de teste. Ela custa um
+    // container por arquivo e, pior, tiraria do caminho de teste a coisa que
+    // este repositório está demonstrando: um banco só, com roles que não se
+    // alcançam. O custo desta linha é uma suíte mais lenta, e ele é declarado.
+    fileParallelism: false,
   },
   plugins: [
     swc.vite({

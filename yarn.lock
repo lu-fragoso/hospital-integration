@@ -187,7 +187,17 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@grpc/proto-loader@npm:^0.8.1":
+"@grpc/grpc-js@npm:^1.14.7":
+  version: 1.14.7
+  resolution: "@grpc/grpc-js@npm:1.14.7"
+  dependencies:
+    "@grpc/proto-loader": "npm:^0.8.0"
+    "@js-sdsl/ordered-map": "npm:^4.4.2"
+  checksum: 10c0/9f6dd28237edbd868f4aeb775f2c9f51a57b1b5ed35cc8dad36cd7b1c7d40010abe3bcba525035fea99dbbffa800a2ead88f57f08af2f623c0962861b68a059a
+  languageName: node
+  linkType: hard
+
+"@grpc/proto-loader@npm:^0.8.0, @grpc/proto-loader@npm:^0.8.1":
   version: 0.8.1
   resolution: "@grpc/proto-loader@npm:0.8.1"
   dependencies:
@@ -201,7 +211,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@hospital/contracts@workspace:packages/contracts":
+"@hospital/contracts@workspace:^, @hospital/contracts@workspace:packages/contracts":
   version: 0.0.0-use.local
   resolution: "@hospital/contracts@workspace:packages/contracts"
   dependencies:
@@ -209,16 +219,56 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@hospital/domain@workspace:packages/domain":
+"@hospital/domain@workspace:^, @hospital/domain@workspace:packages/domain":
   version: 0.0.0-use.local
   resolution: "@hospital/domain@workspace:packages/domain"
   languageName: unknown
   linkType: soft
 
-"@hospital/persistence@workspace:packages/persistence":
+"@hospital/ehr@workspace:apps/ehr":
+  version: 0.0.0-use.local
+  resolution: "@hospital/ehr@workspace:apps/ehr"
+  dependencies:
+    "@grpc/grpc-js": "npm:^1.14.7"
+    "@grpc/proto-loader": "npm:^0.8.1"
+    "@hospital/contracts": "workspace:^"
+    "@hospital/domain": "workspace:^"
+    "@hospital/messaging": "workspace:^"
+    "@hospital/persistence": "workspace:^"
+    kysely: "npm:^0.29.10"
+    pg: "npm:^8.23.1"
+  languageName: unknown
+  linkType: soft
+
+"@hospital/messaging@workspace:^, @hospital/messaging@workspace:packages/messaging":
+  version: 0.0.0-use.local
+  resolution: "@hospital/messaging@workspace:packages/messaging"
+  dependencies:
+    "@hospital/contracts": "workspace:^"
+    amqplib: "npm:^2.4.5"
+    pg: "npm:^8.23.1"
+  languageName: unknown
+  linkType: soft
+
+"@hospital/persistence@workspace:^, @hospital/persistence@workspace:packages/persistence":
   version: 0.0.0-use.local
   resolution: "@hospital/persistence@workspace:packages/persistence"
   dependencies:
+    kysely: "npm:^0.29.10"
+    pg: "npm:^8.23.1"
+  languageName: unknown
+  linkType: soft
+
+"@hospital/pharmacy@workspace:apps/pharmacy":
+  version: 0.0.0-use.local
+  resolution: "@hospital/pharmacy@workspace:apps/pharmacy"
+  dependencies:
+    "@grpc/grpc-js": "npm:^1.14.7"
+    "@grpc/proto-loader": "npm:^0.8.1"
+    "@hospital/contracts": "workspace:^"
+    "@hospital/messaging": "workspace:^"
+    "@hospital/persistence": "workspace:^"
+    kysely: "npm:^0.29.10"
     pg: "npm:^8.23.1"
   languageName: unknown
   linkType: soft
@@ -264,6 +314,13 @@ __metadata:
     "@jridgewell/resolve-uri": "npm:^3.1.0"
     "@jridgewell/sourcemap-codec": "npm:^1.4.14"
   checksum: 10c0/4b30ec8cd56c5fd9a661f088230af01e0c1a3888d11ffb6b47639700f71225be21d1f7e168048d6d4f9449207b978a235c07c8f15c07705685d16dc06280e9d9
+  languageName: node
+  linkType: hard
+
+"@js-sdsl/ordered-map@npm:^4.4.2":
+  version: 4.4.2
+  resolution: "@js-sdsl/ordered-map@npm:4.4.2"
+  checksum: 10c0/cc7e15dc4acf6d9ef663757279600bab70533d847dcc1ab01332e9e680bd30b77cdf9ad885cc774276f51d98b05a013571c940e5b360985af5eb798dc1a2ee2b
   languageName: node
   linkType: hard
 
@@ -975,6 +1032,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"amqplib@npm:^2.4.5":
+  version: 2.4.5
+  resolution: "amqplib@npm:2.4.5"
+  checksum: 10c0/064643c43dec882ac2cf25f6a5c5f7e874fe467a84c23faf272a0e4e3d8236b6ace8968c0ddc023d894889ede64b2476d0a6c8a9c9c27e6a90cfb823ed133b29
+  languageName: node
+  linkType: hard
+
 "ansi-regex@npm:^5.0.1":
   version: 5.0.1
   resolution: "ansi-regex@npm:5.0.1"
@@ -1422,6 +1486,13 @@ __metadata:
   version: 3.0.3
   resolution: "kleur@npm:3.0.3"
   checksum: 10c0/cd3a0b8878e7d6d3799e54340efe3591ca787d9f95f109f28129bdd2915e37807bf8918bb295ab86afb8c82196beec5a1adcaf29042ce3f2bd932b038fe3aa4b
+  languageName: node
+  linkType: hard
+
+"kysely@npm:^0.29.10":
+  version: 0.29.10
+  resolution: "kysely@npm:0.29.10"
+  checksum: 10c0/626beaea5ef352ae9f08d582cc43b1a9ab0c41718f777a03bd7d62692531efce9e95f36ecbcd76c7a09ef4b6de0ec70fed87f91194dce53a89c70c0b5fd60d9f
   languageName: node
   linkType: hard
 

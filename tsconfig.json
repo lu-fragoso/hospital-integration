@@ -1,6 +1,20 @@
 {
   "extends": "./tsconfig.base.json",
+  // A LISTA PRECISA COBRIR TODO DIRETÓRIO QUE CONTÉM CÓDIGO, e a Fase 1
+  // descobriu que ela não cobria: `apps/` e `benchmark/` não existiam quando
+  // ela foi escrita, e o `yarn build` passou verde sobre os dois serviços sem
+  // ter lido uma linha deles. Verde sobre zero arquivos é o pior verde que
+  // existe, e é o mesmo defeito que este repositório pina com piso literal em
+  // todos os outros guardas.
+  //
+  // `scripts/typescript-coverage.spec.ts` compara esta lista com os
+  // diretórios de workspace declarados no `package.json` da raiz e com o que
+  // está em disco, e tem falha construída.
   "include": [
+    "apps/**/*",
+    "benchmark/**/*",
+    "e2e/**/*",
+    "frontend/**/*",
     "packages/**/*",
     "scripts/**/*",
     "tools/**/*",

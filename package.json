@@ -16,7 +16,9 @@
     "db:migrate": "node --enable-source-maps -r ./tools/swc-register.cjs packages/persistence/src/cli.ts",
     "evidence:denied-join": "node --enable-source-maps -r ./tools/swc-register.cjs scripts/denied-join.ts",
     "check:dependency-versions": "node --enable-source-maps -r ./tools/swc-register.cjs scripts/check-dependency-versions.ts",
-    "check:traceability": "node --enable-source-maps -r ./tools/swc-register.cjs scripts/check-traceability.ts"
+    "check:traceability": "node --enable-source-maps -r ./tools/swc-register.cjs scripts/check-traceability.ts",
+    "benchmark:patient-history": "node --enable-source-maps -r ./tools/swc-register.cjs benchmark/patient-history/run.ts",
+    "demo:prescription": "node --enable-source-maps -r ./tools/swc-register.cjs scripts/demo-prescription.ts"
   },
   "devDependencies": {
     "@swc/core": "^1.16.32",
