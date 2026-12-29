@@ -14,6 +14,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          # O guarda do primeiro ganho do monorepo
+          # (`scripts/monorepo-gains.spec.ts`) confere contra a HISTÓRIA que o
+          # commit citado no README existe e tocou o contrato e os dois
+          # consumidores. Com o checkout raso padrão, esse commit pode não
+          # estar no clone, e o guarda ficaria vermelho por falta de dado em
+          # vez de por citação errada.
+          fetch-depth: 0
 
       # OS REPOSITÓRIOS IRMÃOS, NO SHA PINADO. Não é conveniência: é o que
       # transforma `docs/traceability.json` de "um número copiado" em "um
@@ -55,15 +63,30 @@ jobs:
           fi
 
       # --immutable falha se package.json e yarn.lock discordarem, que é
-      # exatamente o erro que só apareceria depois.
+      # exatamente o erro que só apareceria depois. Ele só funciona dentro da
+      # imagem Alpine dos serviços porque `.yarnrc.yml` declara
+      # `supportedArchitectures` com linux/musl — ver o comentário lá.
       - run: yarn install --immutable
 
-      # O banco e o broker de verdade, pinados por digest. Os testes de
-      # permissão NÃO têm dublê e NÃO se desligam quando a infraestrutura falta:
-      # eles falham. É deliberado — uma suíte que vira `skip` sem banco é como
-      # 27 testes ficam verdes com o servidor respondendo 500.
-      - name: bring up postgres and rabbitmq
-        run: docker compose up -d --wait
+      # QUATRO CONTAINERS, com as imagens dos dois serviços CONSTRUÍDAS aqui.
+      # Um Dockerfile que só é exercitado na máquina de quem o escreveu é um
+      # Dockerfile que quebra no dia em que alguém mais precisa dele — e o modo
+      # de falha típico é o `.proto`, que é lido em RUNTIME e some quando a
+      # cópia para dentro da imagem é seletiva demais.
+      - name: bring up postgres, rabbitmq and the two services
+        run: docker compose up -d --build --wait
+
+      # "O gateway é a única entrada" (§7.5), como COMANDO QUE FALHA. No perfil
+      # padrão os serviços não publicam porta ao host; se este `curl` conectar,
+      # a afirmação do README é falsa e o build para aqui.
+      - name: the services publish no host port in the default profile
+        run: |
+          if curl -sS --max-time 5 http://localhost:4010/health; then
+            echo "the EHR answered on the host: the single-entrance claim is false."
+            exit 1
+          fi
+          echo "curl against 4010 did not connect, which is what the README says."
+          docker compose exec -T ehr node -e "fetch('http://ehr:4010/health').then(r=>r.text()).then(t=>console.log('from inside the network:', t))"
 
       # Uma conexão por migration, como o role que cada arquivo declara. A
       # saída deste passo é a evidência de que elas não foram aplicadas como
@@ -72,7 +95,10 @@ jobs:
 
       # build é `tsc --noEmit` sobre TODOS os workspaces de uma vez — é o que
       # faz "mudar um contrato e os consumidores no mesmo commit" ser verificado
-      # de graça: um consumidor esquecido quebra aqui.
+      # de graça: um consumidor esquecido quebra aqui. E
+      # `scripts/typescript-coverage.spec.ts` é o guarda que impede o `include`
+      # de deixar um diretório de fora, que foi exatamente o que aconteceu com
+      # `apps/` na Fase 1.
       - run: yarn build
 
       # REQUIRE_SIBLING_VERIFICATION=1 transforma "o irmão não está em disco" em
@@ -96,20 +122,21 @@ jobs:
           SIBLING_API_STYLES_LAB_PATH: ${{ github.workspace }}/siblings/api-styles-lab
           SIBLING_CLEAN_VS_DDD_PATH: ${{ github.workspace }}/siblings/clean-vs-ddd
 
-      # O GUARDA DE DETERMINISMO, e ele já tem o que guardar mesmo sem
-      # `results.json` neste commit.
-      #
-      # Hoje ele responde: "a suíte reescreveu algum arquivo versionado?". Um
+      # PRIMEIRA PERGUNTA: "a suíte reescreveu algum arquivo versionado?". Um
       # teste que grava no repositório — um snapshot atualizado em silêncio, um
       # artefato regenerado sem ninguém commitar — fica vermelho aqui.
-      #
-      # A partir da Fase 1 este passo é precedido pela REGENERAÇÃO dos
-      # benchmarks (`yarn benchmark:patient-history` e companhia), e aí ele
-      # passa a responder a pergunta inteira: "o número publicado ainda é o que
-      # o código produz?". O passo existe desde já para que a resposta nunca
-      # seja "ninguém sabe desde quando".
       - name: the working tree is unchanged by the suite
         run: git diff --exit-code
+
+      # SEGUNDA PERGUNTA, e é a que a Fase 0 anunciou que chegaria aqui: "o
+      # número publicado ainda é o que o código produz?". O artefato da §7.3 é
+      # REGENERADO e comparado. Ele sobe os seus próprios processos de serviço,
+      # reinicia o banco a cada fase e esvazia a fila dele — é isso que faz duas
+      # execuções produzirem o mesmo arquivo byte a byte.
+      - name: the §7.3 artefact regenerates identically
+        run: |
+          yarn benchmark:patient-history
+          git diff --exit-code benchmark/
 
       # A saída da evidência da §7.3 fica no log do CI, e não só na máquina de
       # quem escreveu o README. Se o `JOIN` um dia passar a rodar, este passo
@@ -117,6 +144,19 @@ jobs:
       # é por isso que esta linha vem DEPOIS da suíte e não no lugar dela.
       - name: print the §7.3 evidence into the build log
         run: yarn evidence:denied-join
+
+      # A PRESCRIÇÃO ATRAVESSANDO OS DOIS SERVIÇOS, nos containers, com a saída
+      # no log. A definição de pronto do plano exige uma resposta COLADA DE
+      # SERVIDOR RODANDO, e a lição dos 27 testes verdes com o servidor
+      # respondendo 500 vale inteira.
+      #
+      # A sobreposição de desenvolvimento publica as portas ao host — é a única
+      # coisa que ela muda — porque a demonstração roda de fora da rede do
+      # compose.
+      - name: a prescription crosses both services, in containers
+        run: |
+          docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --wait
+          yarn demo:prescription
 
       - name: compose logs on failure
         if: failure()
