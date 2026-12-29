@@ -14,19 +14,17 @@
 // a Fase 0 é "só o que a Fase 1 consome". Acrescentar `ReleaseReservation`
 // agora — contrato de um passo de compensação que não existe — fica vermelho
 // até alguém mudar a lista pinada, que é onde a decisão deve ser tomada.
-import { join } from 'node:path'
-import { loadSync } from '@grpc/proto-loader'
 import { describe, expect, it } from 'vitest'
+import {
+  loadPharmacyPackageDefinition,
+  PHARMACY_SERVICE_NAME,
+} from './src/pharmacy-grpc.ts'
 
-const PROTO = join(__dirname, 'proto', 'pharmacy.proto')
-
-const definition = loadSync(PROTO, {
-  keepCase: true,
-  longs: String,
-  enums: String,
-  defaults: true,
-  oneofs: true,
-})
+// As opções do carregador NÃO são repetidas aqui. Elas moram em
+// `src/pharmacy-grpc.ts` e são as mesmas que o servidor e o cliente usam —
+// um teste que carregasse o `.proto` com outras opções estaria conferindo um
+// contrato que ninguém executa.
+const definition = loadPharmacyPackageDefinition()
 
 interface ProtoField {
   readonly name: string
@@ -51,7 +49,7 @@ function fieldsOf(message: string): readonly ProtoField[] {
 
 describe('pharmacy.proto loads and declares the command surface of phase 1', () => {
   it('declares exactly the two forward steps that cross the EHR/Pharmacy boundary', () => {
-    const service = definition['hospital.pharmacy.v1.PharmacyCommandService']
+    const service = definition[PHARMACY_SERVICE_NAME]
     expect(service).toBeDefined()
     expect(Object.keys(service as object).sort()).toEqual(['ConfirmDispensation', 'ReserveStock'])
   })
@@ -114,7 +112,7 @@ describe('the wire numbers are pinned, because renumbering breaks silently', () 
 
 describe('what the contract does NOT declare yet, and the absence is the decision', () => {
   it('has no compensation RPC: those belong to phase 2, with the services that run them', () => {
-    const service = definition['hospital.pharmacy.v1.PharmacyCommandService'] as Record<
+    const service = definition[PHARMACY_SERVICE_NAME] as Record<
       string,
       unknown
     >

@@ -37,8 +37,8 @@ function withoutComments(sql: string): string {
     .join('\n')
 }
 
-describe('the migration set, as it stands in phase 0', () => {
-  it('is the five files, in the order the filenames impose', () => {
+describe('the migration set, as it stands in phase 1', () => {
+  it('is the nine files, in the order the filenames impose', () => {
     // Pino literal, não contagem. Uma migration nova é um ato deliberado e tem
     // de aparecer num diff de teste; uma migration que SUMIU tem de ficar
     // vermelha em vez de ser varrida em silêncio.
@@ -48,6 +48,10 @@ describe('the migration set, as it stands in phase 0', () => {
       '002-pharmacy-core-tables.sql',
       '003-audit-append-only.sql',
       '004-audit-decision-log.sql',
+      '005-ehr-prescription-schema.sql',
+      '006-ehr-messaging.sql',
+      '007-pharmacy-fulfilment.sql',
+      '008-pharmacy-messaging.sql',
     ])
   })
 
@@ -69,6 +73,10 @@ describe('the migration set, as it stands in phase 0', () => {
       '002-pharmacy-core-tables.sql -> pharmacy_app',
       '003-audit-append-only.sql -> audit_owner',
       '004-audit-decision-log.sql -> audit_owner',
+      '005-ehr-prescription-schema.sql -> ehr_app',
+      '006-ehr-messaging.sql -> ehr_app',
+      '007-pharmacy-fulfilment.sql -> pharmacy_app',
+      '008-pharmacy-messaging.sql -> pharmacy_app',
     ])
   })
 
@@ -204,12 +212,16 @@ describe('no domain table carries DEFAULT now()', () => {
     (migration) => !migration.filename.includes('audit') && migration.applyAs !== ADMIN_ROLE,
   )
 
-  it('scans the migrations that create domain tables, and there are two of them', () => {
+  it('scans the migrations that create domain tables, and there are six of them', () => {
     // O piso da varredura. Sem ele, um filtro que parasse de casar deixaria
     // este bloco verde tendo lido zero arquivos.
     expect(domainMigrations.map((migration) => migration.filename)).toEqual([
       '001-ehr-core-tables.sql',
       '002-pharmacy-core-tables.sql',
+      '005-ehr-prescription-schema.sql',
+      '006-ehr-messaging.sql',
+      '007-pharmacy-fulfilment.sql',
+      '008-pharmacy-messaging.sql',
     ])
   })
 

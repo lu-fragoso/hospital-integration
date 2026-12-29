@@ -35,11 +35,15 @@ const INSUFFICIENT_PRIVILEGE = '42501'
  * desenvolvedor escreveria sem pensar duas vezes num banco monolítico: "quais
  * prescrições e qual o estoque do medicamento de cada uma".
  */
+// ATUALIZADO NA FASE 1: a migration 005 trouxe `ehr.prescription_items`, e
+// uma prescrição deixou de ter um medicamento só. A travessia continua sendo a
+// mesma — `ehr` × `pharmacy` —, e a recusa continua sendo `42501`.
 const CROSS_SERVICE_JOIN = `
-  SELECT p.id AS prescription_id, p.quantity AS prescribed, s.quantity AS in_stock
+  SELECT p.id AS prescription_id, i.quantity AS prescribed, s.quantity AS in_stock
     FROM ehr.prescriptions p
-    JOIN pharmacy.stock_items s ON s.medication_id = p.medication_id
-   ORDER BY p.id`
+    JOIN ehr.prescription_items i ON i.prescription_id = p.id
+    JOIN pharmacy.stock_items s ON s.medication_id = i.medication_id
+   ORDER BY p.id, i.line_number`
 
 interface PostgresError {
   readonly code?: string
@@ -148,6 +152,10 @@ describe('a service reads its own schema', () => {
     expect(result.rows).toEqual([
       { medication_id: 'MED-00001', quantity: 40 },
       { medication_id: 'MED-00002', quantity: 25 },
+      // Os dois que a Fase 1 acrescentou: o de estoque deliberadamente
+      // insuficiente e o da fixture de alergia.
+      { medication_id: 'MED-00003', quantity: 1 },
+      { medication_id: 'MED-00004', quantity: 30 },
     ])
   })
 })
@@ -269,6 +277,10 @@ describe('the migration ledger is out of reach of the application roles', () => 
       { filename: '002-pharmacy-core-tables.sql', applied_as: 'pharmacy_app' },
       { filename: '003-audit-append-only.sql', applied_as: 'audit_owner' },
       { filename: '004-audit-decision-log.sql', applied_as: 'audit_owner' },
+      { filename: '005-ehr-prescription-schema.sql', applied_as: 'ehr_app' },
+      { filename: '006-ehr-messaging.sql', applied_as: 'ehr_app' },
+      { filename: '007-pharmacy-fulfilment.sql', applied_as: 'pharmacy_app' },
+      { filename: '008-pharmacy-messaging.sql', applied_as: 'pharmacy_app' },
     ])
   })
 })
