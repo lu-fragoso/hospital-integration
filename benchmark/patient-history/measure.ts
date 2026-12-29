@@ -397,6 +397,22 @@ export async function measurePatientHistory(
       },
     }
 
+    // O BENCHMARK RECUSA PUBLICAR quando o guarda discorda, em vez de gravar
+    // `agrees: false` e seguir em frente. É o `sameDataGuard` do benchmark de
+    // idas e voltas do irmão, e a razão é a mesma: uma estratégia que responde
+    // MENOS que a outra parece mais barata, e um artefato que publicasse a
+    // discordância como um campo deixaria o leitor comparar duas respostas
+    // diferentes como se fossem a mesma.
+    if (!fanOut.sameDataGuard.agrees) {
+      throw new Error(
+        'the fan-out and the privileged JOIN do not answer the same question:\n' +
+          `  fan-out: ${JSON.stringify(baseline.prescriptions)}\n` +
+          `  JOIN:    ${JSON.stringify(truth)}\n` +
+          'Nothing is published. Comparing two different answers as if they were one is how a ' +
+          'strategy wins by answering less.',
+      )
+    }
+
     // ── FASE B — a leitura rasgada, forçada por barreira.
     await resetWorld(environment, broker, queue)
     const tornIssued = await issue(services)
@@ -455,6 +471,29 @@ export async function measurePatientHistory(
         consistent:
           controlEntry.status === 'fulfilled' && controlEntry.dispensationId !== null,
       },
+    }
+
+    // DE NOVO: RECUSA PUBLICAR em vez de gravar um `false`.
+    //
+    // Se o resultado composto coincidisse com o estado anterior ou com o
+    // posterior, não teria havido rasgo nenhum — a escrita teria caído fora da
+    // janela, e o artefato estaria publicando uma NÃO-demonstração como se
+    // fosse a demonstração. E se o controle não fosse consistente, o rasgo
+    // poderia ser defeito da composição em vez de consequência do
+    // interleaving. As duas condições são o que torna a evidência evidência.
+    if (!tornRead.theObservedCombinationWasNeverInTheDatabase) {
+      throw new Error(
+        'the interleaved write did not tear the read: the fan-out returned a state the database ' +
+          'did hold. Publishing this as the torn-read evidence would publish a demonstration ' +
+          'that did not happen.',
+      )
+    }
+    if (!tornRead.control.consistent) {
+      throw new Error(
+        'the control fan-out — the one with nothing written between the reads — came back ' +
+          'inconsistent. The tear above would then be a defect of the composition rather than a ' +
+          'consequence of the interleaving, and nothing is published.',
+      )
     }
 
     // ── FASE C — a amplificação de falha, medida derrubando um serviço.
