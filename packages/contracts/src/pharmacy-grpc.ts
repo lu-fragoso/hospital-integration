@@ -61,6 +61,8 @@ export interface ReserveStockRequestWire {
 
 export interface ReserveStockResponseWire {
   readonly reservation_id: string
+  /** `true` quando o comando já tinha sido aplicado. Ver o `.proto`. */
+  readonly already_applied: boolean
 }
 
 export interface ConfirmDispensationRequestWire {
@@ -70,4 +72,5 @@ export interface ConfirmDispensationRequestWire {
 
 export interface ConfirmDispensationResponseWire {
   readonly dispensation_id: string
+  readonly already_applied: boolean
 }

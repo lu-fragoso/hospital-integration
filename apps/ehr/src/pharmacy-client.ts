@@ -52,12 +52,21 @@ export interface ReserveStockRequest {
   readonly items: readonly { readonly medicationId: string; readonly quantity: number }[]
 }
 
+/**
+ * `alreadyApplied` em cada resultado existe porque o identificador devolvido é
+ * o mesmo num reenvio e numa primeira chamada — é isso que torna o comando
+ * idempotente — e sem o campo quem chama não teria como saber que a
+ * deduplicação atuou. Entrega duplicada é o comportamento NORMAL de um outbox
+ * com confirmação em pelo menos uma vez.
+ */
 export interface PharmacyCommandClient {
-  reserveStock(request: ReserveStockRequest): Promise<{ readonly reservationId: string }>
+  reserveStock(
+    request: ReserveStockRequest,
+  ): Promise<{ readonly reservationId: string; readonly alreadyApplied: boolean }>
   confirmDispensation(request: {
     readonly sagaId: string
     readonly reservationId: string
-  }): Promise<{ readonly dispensationId: string }>
+  }): Promise<{ readonly dispensationId: string; readonly alreadyApplied: boolean }>
   close(): void
 }
 
@@ -108,14 +117,20 @@ export function createPharmacyClient(address: string): PharmacyCommandClient {
           quantity: item.quantity,
         })),
       })
-      return { reservationId: response.reservation_id }
+      return {
+        reservationId: response.reservation_id,
+        alreadyApplied: response.already_applied,
+      }
     },
     confirmDispensation: async (request) => {
       const response = await call('ConfirmDispensation', client.ConfirmDispensation, {
         saga_id: request.sagaId,
         reservation_id: request.reservationId,
       })
-      return { dispensationId: response.dispensation_id }
+      return {
+        dispensationId: response.dispensation_id,
+        alreadyApplied: response.already_applied,
+      }
     },
     close: (): void => {
       client.close()

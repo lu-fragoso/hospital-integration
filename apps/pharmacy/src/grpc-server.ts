@@ -80,7 +80,11 @@ export function createPharmacyGrpcServer(dependencies: FulfilmentDependencies): 
           quantity: item.quantity,
         })),
       }).then(
-        (outcome) => callback(null, { reservation_id: outcome.reservationId }),
+        (outcome) =>
+          callback(null, {
+            reservation_id: outcome.reservationId,
+            already_applied: outcome.alreadyApplied,
+          }),
         (error: unknown) => callback(fail(error)),
       )
     },
@@ -92,7 +96,11 @@ export function createPharmacyGrpcServer(dependencies: FulfilmentDependencies): 
         sagaId: call.request.saga_id,
         reservationId: call.request.reservation_id,
       }).then(
-        (outcome) => callback(null, { dispensation_id: outcome.dispensationId }),
+        (outcome) =>
+          callback(null, {
+            dispensation_id: outcome.dispensationId,
+            already_applied: outcome.alreadyApplied,
+          }),
         (error: unknown) => callback(fail(error)),
       )
     },

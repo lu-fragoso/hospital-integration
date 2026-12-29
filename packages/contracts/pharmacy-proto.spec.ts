@@ -88,6 +88,10 @@ describe('the wire numbers are pinned, because renumbering breaks silently', () 
   it('pins both responses and the confirmation request', () => {
     expect(fieldsOf('hospital.pharmacy.v1.ReserveStockResponse')).toEqual([
       { name: 'reservation_id', number: 1, type: 'TYPE_STRING', label: 'LABEL_OPTIONAL' },
+      // Acrescentado na Fase 1, com os dois consumidores no mesmo commit. O
+      // número 2 é NOVO: ele nunca foi usado por outro campo, que é a única
+      // forma compatível de acrescentar em proto3.
+      { name: 'already_applied', number: 2, type: 'TYPE_BOOL', label: 'LABEL_OPTIONAL' },
     ])
     expect(fieldsOf('hospital.pharmacy.v1.ConfirmDispensationRequest')).toEqual([
       { name: 'saga_id', number: 1, type: 'TYPE_STRING', label: 'LABEL_OPTIONAL' },
@@ -95,6 +99,7 @@ describe('the wire numbers are pinned, because renumbering breaks silently', () 
     ])
     expect(fieldsOf('hospital.pharmacy.v1.ConfirmDispensationResponse')).toEqual([
       { name: 'dispensation_id', number: 1, type: 'TYPE_STRING', label: 'LABEL_OPTIONAL' },
+      { name: 'already_applied', number: 2, type: 'TYPE_BOOL', label: 'LABEL_OPTIONAL' },
     ])
   })
 
