@@ -51,6 +51,17 @@ message ReserveStockRequest {
 message ReserveStockResponse {
   // `RSV-00001` quando a reserva foi criada.
   string reservation_id = 1;
+  // `true` quando este comando JÁ TINHA SIDO APLICADO e esta chamada não mudou
+  // nada.
+  //
+  // Sem ele, um reenvio é indistinguível de uma primeira chamada: o
+  // identificador devolvido é o mesmo nos dois casos — que é justamente o que
+  // torna o comando idempotente — e quem chama não tem como saber se a
+  // deduplicação atuou. Isso importa porque entrega duplicada é o
+  // comportamento NORMAL de um outbox com confirmação em pelo menos uma vez, e
+  // um operador que vê o fluxo repetir precisa distinguir "o broker reentregou
+  // e a Farmácia deduplicou" de "o fluxo rodou duas vezes".
+  bool already_applied = 2;
 }
 
 message ConfirmDispensationRequest {
@@ -62,4 +73,6 @@ message ConfirmDispensationRequest {
 message ConfirmDispensationResponse {
   // `DSP-00001`.
   string dispensation_id = 1;
+  // Ver `ReserveStockResponse.already_applied`.
+  bool already_applied = 2;
 }

@@ -1,19 +1,19 @@
 # Hospital Integration Platform
 
 > Integração entre sistemas hospitalares autônomos, cada fluxo usando o estilo de API que ele realmente pede.
-> **Status: Fase 0 — Fundação.** O monorepo sobe, o banco impõe a separação por serviço, o CI já guarda o que há para guardar e os quatro primeiros passos do documento de arquitetura estão escritos. **Nenhum serviço de aplicação existe ainda** — não há EHR, não há Farmácia, não há SAGA, não há CQRS e não há front-end. Ver [o que existe e o que não existe](#o-que-existe-neste-commit).
+> **Status: Fase 1 — dois serviços e uma transação feliz.** O EHR e a Farmácia rodam como **processos separados**, com bases logicamente separadas, trocando a prescrição por gRPC, com **outbox transacional e inbox com deduplicação**. E o **artefato do problema da §7.3** está commitado aqui, três fases antes da solução. **A SAGA e o CQRS são planejados, não presentes**: nada neste repositório compensa, não há log de saga, não há injeção de falha e não há modelo de leitura. Não há Laboratório, não há Gateway, não há autenticação e não há front-end. Ver [o que existe e o que não existe](#o-que-existe-neste-commit).
 > **Dados sintéticos.** Nenhum dado real de paciente é usado, armazenado ou processado neste projeto.
 
-## O que este repositório mostra hoje, em um comando
+## O que este repositório mostra hoje
 
-A espinha narrativa deste repositório começa por um **problema**, não por uma
-solução. O problema é o preço da autonomia de dados, e ele é executável desde a
-primeira fase:
+A espinha narrativa começa por um **problema**, não por uma solução. O problema
+é o preço da autonomia de dados, e ele é executável.
 
 ```bash
-docker compose up -d        # Postgres e RabbitMQ, pinados por digest
-yarn db:migrate             # uma conexão por migration, como o role que ela declara
-yarn evidence:denied-join
+docker compose up -d --wait   # Postgres, RabbitMQ, EHR e Farmácia
+yarn db:migrate               # uma conexão por migration, como o role que ela declara
+yarn evidence:denied-join     # o problema
+yarn benchmark:patient-history # o problema, medido e versionado
 ```
 
 Saída real, colada de uma execução:
@@ -22,8 +22,8 @@ Saída real, colada de uma execução:
 Connected identity (this is asserted by the suite, not just printed here):
   {"current_user":"ehr_app","session_user":"ehr_app","is_superuser":false}
 
-$ SELECT id, medication_id FROM ehr.prescriptions  -- its own schema
-  OK   [{"id":"PRE-00001","medication_id":"MED-00001"},{"id":"PRE-00002","medication_id":"MED-00002"}]
+$ SELECT id, medication_id FROM ehr.prescription_items  -- its own schema
+  OK   [{"prescription_id":"PRE-00001","medication_id":"MED-00001","quantity":2},{"prescription_id":"PRE-00002","medication_id":"MED-00002","quantity":1}]
 
 $ SELECT * FROM pharmacy.stock_items  -- another service
   DENIED  SQLSTATE 42501 — permission denied for schema pharmacy
@@ -37,7 +37,7 @@ $ UPDATE audit.access_log SET decision = 'deny'  -- append-only
 --- and the control, which is what makes the denials mean something ---
 
 $ the very same JOIN, as a role that may cross both schemas
-  OK   [{"prescription_id":"PRE-00001","prescribed":2,"in_stock":40},{"prescription_id":"PRE-00002","prescribed":1,"in_stock":25}]
+  OK   [{"prescription_id":"PRE-00001","medication_id":"MED-00001","prescribed":2,"in_stock":40},{"prescription_id":"PRE-00002","medication_id":"MED-00002","prescribed":1,"in_stock":25}]
 
 The query is well formed. The data is there. What stops it is permission.
 Nothing in this repository solves that yet — CQRS arrives in phase 4.
@@ -58,6 +58,74 @@ Três coisas, e a terceira é a que vale:
 
 O CQRS, que é a solução, chega na Fase 4. Até lá o problema fica publicado
 **sem solução**, e isto está escrito de propósito.
+
+### E a mesma prescrição atravessando os dois serviços
+
+`yarn demo:prescription`, contra os quatro containers de pé. Saída real:
+
+```
+1. The EHR issues it. The aggregate ported from clean-vs-ddd evaluates the clinical
+   invariants, and state and event are committed in the SAME transaction.
+  POST http://localhost:4010/prescriptions
+  201  {"prescriptionId":"PRE-00003","sagaId":"SAGA-00003","status":"pending","eventId":"EVT-EHR-00001"}
+       ^ the answer says PENDING. Nothing was dispensed yet, and the HTTP call did not
+         wait for the pharmacy. That is the outbox doing its job.
+
+2. The messaging pump is driven EXPLICITLY. No timer, no sleep: each drive publishes
+   what is pending and drains what has arrived, and the loop stops by exhaustion.
+  drive 1  ehr      published [EVT-EHR-00001]  handled [EVT-EHR-00001]
+           pharmacy published [EVT-PHA-00001, EVT-PHA-00002]  handled []
+  drive 2  ehr      published [EVT-EHR-00002]  handled [EVT-PHA-00002]
+           pharmacy published []  handled []
+  drive 3  ehr      published []  handled []
+           pharmacy published []  handled []
+
+3. The EHR side of the story, read from the EHR.
+  GET  http://localhost:4010/prescriptions/PRE-00003
+  200  {"prescriptionId":"PRE-00003","patientId":"PAT-0001","prescriberCrm":"CRM/MG 100001","issuedOn":"2026-03-01","status":"fulfilled","sagaId":"SAGA-00003","dispensationId":"DSP-00001","items":[...]}
+
+4. The pharmacy side, read from the pharmacy — by PRESCRIPTION id, because the
+   pharmacy has no notion of a patient.
+  GET  http://localhost:4020/dispensations?prescriptionIds=PRE-00003
+  200  {"dispensations":[{"dispensationId":"DSP-00001","prescriptionId":"PRE-00003","reservationId":"RSV-00001"}]}
+  GET  http://localhost:4020/stock?medicationIds=MED-00001
+  200  {"items":[{"medicationId":"MED-00001","label":"Medicamento Sintetico A","quantity":38,"reserved":0,"available":38}]}
+
+THIS IS NOT A SAGA. Nothing here compensates, there is no saga log and no fault can
+be injected. If ConfirmDispensation had failed, the reservation would stay held and
+the prescription would stay pending. Phase 2 is what closes that hole.
+```
+
+**O que move as mensagens é uma chamada, nunca um temporizador.** Não há
+`setInterval`, não há `sleep` e não há daemon: `POST /internal/messaging/pump`
+publica o que está pendente e drena o que chegou, e o laço para por exaustão. Um
+caminho só — o mesmo que a suíte, o benchmark e o container usam —, porque dois
+caminhos é como o que o CI exercita passa a divergir do que o desenvolvedor
+roda. O custo está declarado: um sistema de produção precisaria de um agendador,
+e ele não é desta fase.
+
+### E o custo da autonomia, medido
+
+`benchmark/patient-history/` responde "o histórico completo de um paciente" sem
+o `JOIN` que não existe mais, e grava o preço num artefato versionado que
+regenera byte a byte.
+
+| | |
+|---|---|
+| Requisições | `2` <!-- hi:results[patient-history].strategies.fan_out.requests --> |
+| Delas, paralelizáveis | `0` <!-- hi:results[patient-history].strategies.fan_out.parallelisableRequests --> |
+| Bytes de resposta | `791` <!-- hi:results[patient-history].strategies.fan_out.responseBytes.total --> |
+| Serviços que precisam estar de pé | `2` <!-- hi:results[patient-history].strategies.fan_out.servicesThatMustBeUp --> |
+| SQLSTATE do `JOIN` negado, gravado dentro do JSON | `42501` <!-- hi:results[patient-history].deniedJoin.sqlstate --> |
+
+Nenhuma das duas requisições é paralelizável, e essa é a descoberta: a Farmácia
+não tem o conceito de paciente, então a lista de prescrições só pode vir do
+Prontuário. A **leitura rasgada** está lá também, forçada por barreira explícita
+e não por corrida, com o controle que mostra que sem a escrita interleavada o
+resultado é consistente. E o número de serviços foi medido **derrubando um**.
+
+O README daquele diretório diz, neste commit: *"este é o custo; nada neste
+repositório o resolve ainda"*.
 
 ## O problema
 
@@ -127,14 +195,29 @@ na linha dele — há um guarda que a recusa, em `docs/traceability.json`, campo
 | Contratos de prescrição (`.proto`) e os quatro eventos do caminho feliz | **Construído** |
 | Agregado `Prescription`, portado do `clean-vs-ddd` com verificação de deriva | **Construído** |
 | Rastreabilidade mecanizada + guarda de prosa com âncoras | **Construído** |
-| Documento de arquitetura, passos 1 a 4 | **Construído** |
-| `docker compose up` com Postgres e RabbitMQ pinados por digest | **Construído** |
-| EHR, Farmácia, Laboratório, Gateway | Ainda não implementado |
-| SAGA, compensação, outbox/inbox, DLQ | Ainda não implementado |
-| CQRS e modelo de leitura | Ainda não implementado |
+| **EHR** — REST de cadastro e emissão, prescrição em forma DDD, schema `ehr` como `ehr_app` | **Construído** |
+| **Farmácia** — estoque, reserva, dispensação, servidor gRPC na 4021, schema `pharmacy` como `pharmacy_app` | **Construído** |
+| **Outbox transacional** — estado e evento na mesma transação, relay publicando depois | **Construído** |
+| **Inbox com deduplicação** — mensagem de broker e comando gRPC, um mecanismo só | **Construído** |
+| Caminho feliz ponta a ponta, com os dois serviços em **processos separados** | **Construído** |
+| **`benchmark/patient-history/`** — o custo da autonomia de dados, medido e versionado | **Construído** |
+| Documento de arquitetura, passos 1 a 4, 5 e 7 | **Construído** |
+| `docker compose up --build` com quatro containers | **Construído** |
+| **SAGA, compensação, log de saga, injeção de falha, DLQ** | **Planejado — Fase 2** |
+| **CQRS e modelo de leitura** | **Planejado — Fase 4** |
+| Laboratório, Gateway | Ainda não implementado |
 | Autenticação, RBAC, TLS, auditoria de leitura | Ainda não implementado |
 | Micro frontends | Ainda não implementado |
 | Medição de latência própria | Ainda não implementado |
+
+**O que "planejado, não presente" significa aqui, por extenso.** O caminho que
+atravessa os dois serviços tem quatro passos e nenhuma compensação: se
+`ConfirmDispensation` falhasse depois de `ReserveStock` ter funcionado, a
+reserva ficaria `held` para sempre e a prescrição ficaria `pending`. Não existe
+tabela que diga em que passo um fluxo parou, não há como injetar falha, e
+nenhum teste desta fase pode ser citado como evidência de compensação. O
+medicamento de estoque deliberadamente insuficiente já está no seed — ele é o
+insumo da Fase 2 e **não é usado por nada aqui**, e há um teste que assere isso.
 
 ## Requisitos arquiteturais
 
@@ -149,16 +232,17 @@ detalhados com cenário de qualidade e resposta arquitetural em
 
 ## Padrões aplicados
 
-Nenhum deles está construído neste commit. A tabela diz o que cada um vai
-resolver e em que fase ele chega — não o que o repositório já faz.
+A tabela diz o que cada um resolve e em que fase ele chega. **Só um deles está
+construído**, e as outras linhas não são promessa disfarçada de progresso.
 
-| Padrão | Onde | Para quê | Fase |
+| Padrão | Onde | Para quê | Estado |
 |---|---|---|---|
-| **SAGA** | Prescrição → estoque → dispensação | Consistência eventual sem transação distribuída; compensação quando o estoque falha | 2 |
-| **CQRS** | Consultas sobre o histórico do paciente | Separar leitura pesada da escrita transacional | 4 |
-| **API Gateway** | Entrada única | Autenticação antes de rotear para os serviços | 3 |
-| **Database per Service** | Todos | Autonomia de dados; bases logicamente separadas | **0 — a fronteira já existe** |
-| **Circuit Breaker** | Chamadas entre serviços | Impedir que um sistema lento derrube a cadeia | 3 |
+| **Database per Service** | Todos | Autonomia de dados; bases logicamente separadas | **Construído — a fronteira é imposta pelo banco** |
+| **Outbox transacional / Inbox** | Entre o EHR e a Farmácia | Não existir estado sem o seu evento, nem efeito duas vezes | **Construído na Fase 1** |
+| **SAGA** | Prescrição → estoque → dispensação | Consistência eventual sem transação distribuída; compensação quando o estoque falha | **Planejado — Fase 2** |
+| **API Gateway** | Entrada única | Autenticação antes de rotear para os serviços | Planejado — Fase 3 |
+| **Circuit Breaker** | Chamadas entre serviços | Impedir que um sistema lento derrube a cadeia | Planejado — Fase 3 |
+| **CQRS** | Consultas sobre o histórico do paciente | Separar leitura pesada da escrita transacional | **Planejado — Fase 4** |
 
 As duas variantes de SAGA — **coreografia** e **orquestração** — serão implementadas e comparadas, não apenas citadas. Há uma eficiência deliberada nisso: coreografia é o padrão **Broker** e orquestração é o padrão **Mediator**, do Capítulo 6 do livro da disciplina. Uma implementação demonstra dois conteúdos da ementa.
 
@@ -169,7 +253,7 @@ As duas variantes de SAGA — **coreografia** e **orquestração** — serão im
 A espinha narrativa do repositório é deliberada, e a ordem no git é parte dela:
 
 1. **Database per Service** dá autonomia aos serviços — **feito na Fase 0**
-2. ...e **cria** o problema: consulta que cruza serviços deixa de ser um `JOIN` — **demonstrado na Fase 0, com o banco recusando**; o artefato versionado que o captura num JSON chega na Fase 1
+2. ...e **cria** o problema: consulta que cruza serviços deixa de ser um `JOIN` — **demonstrado na Fase 0, com o banco recusando, e medido na Fase 1**: `benchmark/patient-history/results.json` grava a recusa, a leitura rasgada, as requisições, os bytes e os serviços que precisam estar de pé
 3. **CQRS** resolve: um modelo de leitura para o histórico completo do paciente, alimentado por eventos — **Fase 4**
 
 Demonstrar o problema que a própria decisão criou, e então resolvê-lo, convence
@@ -202,10 +286,16 @@ ferramentas citadas nominalmente ali.
 Os dois ganhos que a disciplina atribui ao monorepo ficam **verificáveis**, não
 afirmados:
 
-1. **Alterar um contrato compartilhado e os consumidores no mesmo commit.** O
-   `yarn build` é um único `tsc --noEmit` sobre todos os workspaces: um
-   consumidor esquecido quebra o build. A prova com um commit real chega quando
-   houver três consumidores, na Fase 1.
+1. **Alterar um contrato compartilhado e os consumidores no mesmo commit.**
+   <!-- monorepo:contract-change --> `8d572f40c925af06ae9eee59187114658f280c0c`
+   é o commit: ele acrescenta `already_applied` ao `pharmacy.proto` e muda o
+   servidor da Farmácia e o cliente do Prontuário junto. O campo é obrigatório
+   no tipo de fio, então acrescentá-lo **quebrou o build** no consumidor que
+   ainda não tinha sido atualizado —
+   `TS2741: Property 'already_applied' is missing` —, e o `yarn build` é um
+   `tsc --noEmit` só, na raiz, cruzando o contrato e os dois lados numa
+   execução. `scripts/monorepo-gains.spec.ts` confere a citação contra a
+   história do git: o commit existe e tocou os três arquivos.
 2. **Versão uniforme de dependências de terceiros.**
    `yarn check:dependency-versions` varre todo `package.json` do workspace e
    falha se a mesma dependência aparecer em duas faixas. Tem lista de exceções
@@ -214,13 +304,25 @@ afirmados:
    ficar vermelho está em `scripts/fixtures/dependency-versions/`.
 
 ```
+apps/ehr/               → prontuário: REST, prescrição em forma DDD, caminho para a frente
+apps/pharmacy/          → farmácia: estoque, reserva, dispensação, servidor gRPC
 packages/contracts/     → .proto de prescrição e os eventos do caminho feliz
 packages/domain/        → agregado Prescription, portado do clean-vs-ddd
+packages/messaging/     → outbox, inbox, sessão de broker, relógio injetado
 packages/persistence/   → migrations, roles, runner que aplica como cada role
-scripts/                → guardas: dependência uniforme, rastreabilidade, prosa, origem do domínio
+benchmark/              → o custo da autonomia de dados, medido e versionado
+e2e/                    → os dois serviços exercitados de fora, em processos separados
+scripts/                → guardas: dependência uniforme, rastreabilidade, prosa, origem, cobertura do compilador
 docs/arquitetura/       → o documento em 13 passos, um arquivo por passo
-apps/ frontend/         → ainda não existem
+frontend/               → ainda não existe
 ```
+
+**As regras de dependência são configuração, não acordo.** Sete regras em
+`.dependency-cruiser.js`, cada uma com uma fixture negativa sobre a qual ela
+**tem** de disparar. Três nasceram nesta fase, porque antes dela não havia o
+que proibir: um serviço não importa o outro (a comunicação atravessa gRPC e
+broker, nunca import), a mensageria não conhece o domínio, e nenhum serviço
+importa o benchmark — que reinicia o banco.
 
 <!-- traceability:domain.prescription --> O `packages/domain/` é **portado**, não reescrito: cada arquivo carrega um cabeçalho `// origem: clean-vs-ddd@<sha> ...` e `scripts/check-domain-origin.ts` compara o conteúdo, byte a byte, com o arquivo do irmão no SHA pinado. Escrever código novo dentro de `packages/domain/src` deixa o guarda vermelho — é o que faz "o modelo produzido lá roda aqui" (§6.1) significar alguma coisa.
 
@@ -245,12 +347,51 @@ aparecer no diff.
 
 ```bash
 yarn install --immutable
-docker compose up -d           # Postgres 17.12 e RabbitMQ 4.4.2, por digest
-yarn db:migrate                # idempotente; roda de novo sem reaplicar nada
-yarn test                      # inclui os testes contra o banco de verdade
-yarn build                     # tsc --noEmit sobre todos os workspaces
-yarn evidence:denied-join      # a evidência do problema, impressa
+docker compose up -d --build --wait   # quatro containers, as imagens por digest
+yarn db:migrate                       # idempotente; roda de novo sem reaplicar nada
+yarn test                             # inclui os testes contra o banco e o broker de verdade
+yarn build                            # tsc --noEmit sobre todos os workspaces
+yarn evidence:denied-join             # a evidência do problema, impressa
+yarn benchmark:patient-history        # a evidência do problema, medida e versionada
 ```
+
+**As portas dos serviços não são publicadas ao host no perfil padrão**, e isso é
+parte da demonstração: "o gateway é a única entrada" (§7.5) vira um comando que
+falha.
+
+```
+$ docker compose ps --format "table {{.Service}}	{{.Status}}	{{.Ports}}"
+SERVICE    STATUS                    PORTS
+ehr        Up 6 seconds (healthy)
+pharmacy   Up 6 seconds (healthy)
+postgres   Up 36 seconds (healthy)   0.0.0.0:45432->5432/tcp
+rabbitmq   Up 35 seconds (healthy)   0.0.0.0:45672->5672/tcp
+
+$ curl -s --max-time 5 http://localhost:4010/health
+curl exit=7                       # Failed to connect to host
+
+$ docker compose exec -T ehr node -e "fetch('http://ehr:4010/health').then(r=>r.text()).then(console.log)"
+{"service":"ehr","status":"up"}   # de DENTRO da rede, ele responde
+```
+
+Para alcançá-los do host — `yarn demo:prescription` precisa disso — há a
+sobreposição de desenvolvimento, que muda **uma** coisa:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build --wait
+yarn demo:prescription
+```
+
+Ela é uma sobreposição e não um perfil porque um perfil do Compose seleciona
+**serviço**, não mapeamento de porta: fazer com perfil exigiria declarar `ehr`
+duas vezes, e as duas subiriam contra o mesmo banco.
+
+> **`yarn benchmark:patient-history` REINICIA O BANCO.** Cada fase da medição
+> devolve o Postgres ao estado em que as migrations o deixaram, sequências
+> incluídas, e esvazia a fila do Prontuário — é o que torna duas execuções
+> idênticas. Ele sobe a sua própria cópia dos dois serviços, em portas próprias,
+> e usa um prefixo de fila próprio para não disputar mensagens com a instância
+> do compose.
 
 Os testes de persistência **falham** se o Postgres não estiver de pé — eles não
 se desligam sozinhos. Um teste de integração que vira `skip` quando a
@@ -284,7 +425,7 @@ pequeno e fechado. Cada marco abaixo é **entregável sozinho**.
 | Marco | Entrega | Estado |
 |---|---|---|
 | **1 · Fundação** | Monorepo, persistência com roles imposta, contratos do núcleo, documento passos 1–4, CI | **Entregue — tag `m1`** |
-| **2 · Núcleo transacional** | EHR + Farmácia + SAGA nas duas variantes | Não iniciado |
+| **2 · Núcleo transacional** | EHR + Farmácia + SAGA nas duas variantes | **Parcial — os dois serviços e o caminho feliz existem; a SAGA não.** Sem tag: a Fase 1 não fecha marco |
 | **3 · Integração** | Laboratório + os 4 estilos aplicados + Gateway com autenticação | Não iniciado |
 | **4 · Leitura e apresentação** | CQRS + micro frontends + trilha de auditoria de leitura | Não iniciado |
 | **5 · Documento completo** | Passos 11–13 e fechamento | Não iniciado |
@@ -299,7 +440,9 @@ pequeno e fechado. Cada marco abaixo é **entregável sozinho**.
 - [x] **M1** — Agregado `Prescription` portado do `clean-vs-ddd` com verificação de deriva
 - [x] **M1** — Rastreabilidade mecanizada entre repositórios e guarda de prosa com âncoras
 - [x] **M1** — `docker-compose.yml` com Postgres e RabbitMQ pinados por digest
-- [ ] **M2** — EHR e Farmácia, cada um com sua base lógica
+- [x] **M2** — EHR e Farmácia, cada um com sua base lógica, em processos separados
+- [x] **M2** — Outbox transacional, inbox com deduplicação e o caminho feliz ponta a ponta
+- [x] **M2** — O artefato do problema da §7.3, commitado três fases antes da solução
 - [ ] **M2** — SAGA de prescrição em coreografia e em orquestração, com a matriz de compensação
 - [ ] **M3** — Laboratório, os 4 estilos aplicados, Gateway com OAuth 2.0 / JWT
 - [ ] **M4** — CQRS, RBAC por recurso, trilha de auditoria de leitura, micro frontends
@@ -316,6 +459,8 @@ antes da fase que o resolveria.
 | **Autenticação e autorização** | **Em aberto.** Foi adiada do `api-styles-lab` **e** do `micro-frontends-4-ways` para cá, e aqui ela é da Fase 3. Enquanto esta fase não existir, **autenticação não existe em lugar nenhum do portfólio** |
 | **Estado compartilhado entre micro frontends** | **Em aberto.** É o item que a §5.7 do lab irmão adiou para cá; chega na Fase 5 |
 | Latência medida neste repositório | Em aberto. É o único caminho para a palavra "latência" entrar numa justificativa daqui |
+| **DLQ para mensagem envenenada** | **Em aberto, e é um buraco visível.** Um handler que recusa a mensagem a devolve à fila, e uma que ele nunca consiga processar volta para sempre. O destino honesto é uma dead-letter exchange, que é da Fase 2 — e foi por causa dela que o plano escolheu RabbitMQ |
+| **Agendador que aciona o relay** | Em aberto. O `pump` é chamado, nunca agendado. Em produção viria de um agendador ou de um consumidor permanente; aqui não há daemon, e um temporizador no container faria a saída colada acima depender de relógio |
 | Separação física dos bancos | Modelada no passo 6, com gatilho nomeado. Construída: não |
 | Serviço de Agendamento | Extensão futura. Nada neste repositório depende dele |
 | mTLS com certificado por serviço | Modelado no passo 9 |
@@ -332,4 +477,14 @@ Não é um EHR de verdade. Sem Kubernetes — `docker compose` basta, e k8s seri
 
 ## Stack
 
-TypeScript · NestJS · PostgreSQL 17 · RabbitMQ 4 · Yarn 4 Workspaces · Vitest · Docker Compose — e, a partir das próximas fases, gRPC · GraphQL · WebSocket · REST · Keycloak · React · Vue
+TypeScript 7 · PostgreSQL 17.12 · RabbitMQ 4.4.2 · Kysely · gRPC (`@grpc/grpc-js`) · `amqplib` · Yarn 4 Workspaces · Vitest · Docker Compose — e, a partir das próximas fases, GraphQL · WebSocket · Keycloak · React · Vue.
+
+**Sobre o NestJS, e esta é uma correção em relação ao que este README dizia
+antes.** Ele estava listado na stack desde antes do primeiro commit de código e
+**não é usado**. A borda HTTP é `node:http`, e a decisão está escrita por
+extenso no [passo 5](docs/arquitetura/05-visualizacao-logica.md): são seis rotas
+somadas entre os dois serviços, o repositório roda TypeScript 7 sem passo de
+build (e a regra do projeto é resolver sem o pacote, nunca rebaixar o
+TypeScript), e o benchmark da §7.3 conta bytes de resposta. O custo — roteamento
+e tratamento de erro escritos à mão — está declarado, e a revisão natural é a
+Fase 3, quando o gateway trouxer autenticação, RBAC e circuit breaker.

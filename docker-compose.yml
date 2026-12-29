@@ -25,25 +25,32 @@
 #   rabbitmq:4-alpine    -> RabbitMQ 4.4.2
 #
 # ───────────────────────────────────────────────────────────────────────────
-# SOBRE OS PERFIS `dev` E `test`, QUE NÃO ESTÃO AQUI.
+# AS PORTAS DOS SERVIÇOS NÃO SÃO PUBLICADAS AQUI, E ISSO É A DEMONSTRAÇÃO.
 #
-# O plano da Fase 0 pede perfis `default`, `dev` e `test`. Eles não foram
-# declarados, e a ausência é uma decisão e não um esquecimento:
+# `ehr` e `pharmacy` escutam dentro da rede do compose e **não têm `ports:`**.
+# "O gateway é a única entrada" (§7.5) fica verificável com um comando que
+# falha:
 #
-#   * o perfil `dev` existe para EXPOR AO HOST as portas internas dos serviços
-#     (`ehr` 4010, `pharmacy` 4020, …), de modo que "o gateway é a única
-#     entrada" (§7.5) fique verificável com um `curl` que não conecta. Nenhum
-#     desses serviços existe neste commit. Um perfil declarado sem membro é uma
-#     promessa, e este repositório trata promessa sem lastro como defeito — é
-#     literalmente o que a Fase 0 está corrigindo no README;
-#   * o perfil `test` existe como fallback nominal caso `testcontainers` não
-#     funcione no Docker do Windows. Ele subiria uma segunda instância,
-#     efêmera, para o CI. Subir uma segunda instância AGORA criaria dois
-#     caminhos — o que o desenvolvedor roda e o que o CI roda — e "superfície
-#     divergindo entre dois caminhos" é a quarta falha que este projeto já
-#     cometeu. Enquanto um banco só atende aos dois, ele atende aos dois.
+#     docker compose up -d --build
+#     curl http://localhost:4010/health     # não conecta
 #
-# Os dois entram na fase que tiver o que pôr dentro deles.
+# Para alcançá-los do host — o `yarn demo:prescription` precisa disso —, há a
+# SOBREPOSIÇÃO de desenvolvimento:
+#
+#     docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
+#
+# POR QUE UMA SOBREPOSIÇÃO E NÃO UM PERFIL, já que o plano da Fase 0 pedia
+# perfis `default`/`dev`/`test`: um perfil do Compose seleciona SERVIÇOS, não
+# mapeamentos de porta. Fazer com perfil exigiria declarar `ehr` duas vezes —
+# uma com porta, outra sem — e as duas subiriam contra o mesmo banco e a mesma
+# fila. Duas cópias do mesmo serviço, para publicar uma porta, é uma mentira
+# maior do que o desvio. A sobreposição é o mecanismo que o Compose oferece
+# para exatamente isto, e ela muda UMA coisa: as portas.
+#
+# O perfil `test` continua não existindo, pela razão da Fase 0: ele subiria uma
+# segunda instância de banco para o CI, e dois caminhos — o do desenvolvedor e
+# o do CI — é "superfície divergindo", a quarta falha que este projeto já
+# cometeu. Enquanto um banco só atende aos dois, ele atende aos dois.
 #
 # ───────────────────────────────────────────────────────────────────────────
 # PORTAS. Faixa 4xxxx, para não colidir com o `api-styles-lab` (3000–3030) nem
@@ -95,6 +102,85 @@ services:
       start_period: 15s
     volumes:
       - rabbitmq-data:/var/lib/rabbitmq
+
+  # ─────────────────────────────────────────────────────────────────────────
+  # OS DOIS SERVIÇOS. Processos SEPARADOS, de propósito: no mesmo processo eles
+  # compartilhariam transação, e o rollback do banco faria o trabalho que a
+  # compensação da Fase 2 deveria fazer — a quinta armadilha do plano, "a saga
+  # que não distribui nada", impedida por topologia e não por cuidado.
+  #
+  # AS MIGRATIONS NÃO RODAM AQUI. Elas são aplicadas de fora, uma conexão por
+  # arquivo, como o role que cada arquivo declara (`yarn db:migrate`). Um
+  # serviço que migrasse o próprio schema na subida precisaria de poder para
+  # isso, e a corrida entre dois serviços subindo juntos seria resolvida por
+  # sorte. A ordem é: `docker compose up -d`, depois `yarn db:migrate`.
+  ehr:
+    build:
+      context: .
+      args:
+        SERVICE_ENTRY: apps/ehr/src/main.ts
+    env_file:
+      - ./env/credentials.env
+    environment:
+      # Dentro da rede do compose os endereços são os NOMES DOS SERVIÇOS. O
+      # `env/host.env` que a imagem carrega diz `localhost`, e é o piso; estas
+      # linhas vencem, que é exatamente a regra de precedência que
+      # `localEnvironment()` implementa.
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: '5432'
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: '5672'
+      EHR_HTTP_PORT: '4010'
+      PHARMACY_GRPC_HOST: pharmacy
+      PHARMACY_GRPC_PORT: '4021'
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    # Sem `curl` na imagem Alpine do Node — e acrescentá-lo só para o
+    # healthcheck seria pôr uma ferramenta de rede dentro do container de um
+    # serviço. O próprio Node responde a pergunta.
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:4010/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  pharmacy:
+    build:
+      context: .
+      args:
+        SERVICE_ENTRY: apps/pharmacy/src/main.ts
+    env_file:
+      - ./env/credentials.env
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: '5432'
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: '5672'
+      PHARMACY_HTTP_PORT: '4020'
+      PHARMACY_GRPC_PORT: '4021'
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:4020/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
 
 volumes:
   postgres-data:

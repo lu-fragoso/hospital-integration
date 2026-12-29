@@ -1,0 +1,19 @@
+{
+  "name": "@hospital/ehr",
+  "version": "0.1.0",
+  "private": true,
+  "type": "commonjs",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "dependencies": {
+    "@grpc/grpc-js": "^1.14.7",
+    "@grpc/proto-loader": "^0.8.1",
+    "@hospital/contracts": "workspace:^",
+    "@hospital/domain": "workspace:^",
+    "@hospital/messaging": "workspace:^",
+    "@hospital/persistence": "workspace:^",
+    "kysely": "^0.29.10",
+    "pg": "^8.23.1"
+  }
+}

@@ -1,15 +1,43 @@
 export {
   assertConnectedAs,
+  checkIdentity,
   connectAs,
   endpointFromEnvironment,
+  identityFrom,
   loginNameOf,
   readConnectedIdentity,
+  IDENTITY_QUERY,
   MissingConfiguration,
   WrongConnectedRole,
   type ConnectedIdentity,
   type Environment,
+  type IdentityRow,
   type PostgresEndpoint,
 } from './src/connection.ts'
+export { configurePostgresTypeParsers } from './src/type-parsers.ts'
+export {
+  resetToSeed,
+  SEEDED_PATIENTS,
+  SEEDED_PRESCRIPTIONS,
+  SEEDED_STOCK,
+  type ResetReport,
+} from './src/fixture.ts'
+export {
+  assertPooledConnectionIs,
+  databaseFor,
+  poolAs,
+  type PoolOptions,
+} from './src/database.ts'
+export {
+  ALLERGIC_PATIENT,
+  ALLERGY_INGREDIENT,
+  ALLERGY_MEDICATION,
+  INSUFFICIENT_STOCK_DEMAND,
+  INSUFFICIENT_STOCK_MEDICATION,
+  INSUFFICIENT_STOCK_ON_HAND,
+  SEEDED_HEALTH_PLAN,
+  SEVERE_INTERACTION_PAIR,
+} from './src/seed.ts'
 export {
   ADMIN_PASSWORD_VARIABLE,
   ADMIN_ROLE,

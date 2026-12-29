@@ -17,9 +17,9 @@ com o sistema inteiro à vista.
 | 2 | Condutores arquiteturais | **Pronto** | 0 |
 | 3 | Estilo arquitetural | **Pronto — reabre na Fase 2** quando as duas variantes de SAGA existirem | 0 |
 | 4 | Plataforma tecnológica | **Pronto** | 0 |
-| 5 | Visualização lógica | Não escrito | 1 (reabre na 4) |
+| 5 | Visualização lógica | **Pronto — reabre na Fase 4** quando o modelo de leitura acrescentar um componente | 1 |
 | 6 | Topologia física | Não escrito | 3 |
-| 7 | Persistência | Não escrito | 1 (reabre na 4) |
+| 7 | Persistência | **Pronto — reabre na Fase 4** quando o schema `readmodel` ganhar tabelas | 1 |
 | 8 | Apresentação | Não escrito | 5 |
 | 9 | Segurança | Não escrito | 3 |
 | 10 | Interoperabilidade | Não escrito | 3 |
@@ -42,6 +42,12 @@ Dois existem hoje, e o terceiro chega quando houver o que ele precisa cruzar:
   `docs/traceability.json` — mesmo dispositivo do README. Ver
   `scripts/prose-guard.ts`.
 - **Passo que descreve componente ausente do `docker-compose.yml` é erro de
-  build.** Entra quando o passo 6 existir, na Fase 3: hoje não há nome de
-  serviço de aplicação para cruzar, e um guarda sobre lista vazia passa verde
-  sem conferir nada.
+  build.** Entra quando o passo 6 existir, na Fase 3. Ele continua ausente na
+  Fase 1, e a razão mudou: agora existem dois serviços no compose e dois
+  citados no passo 5, mas é o passo 6 — topologia física — que o plano manda
+  cruzar, e ele é da Fase 3. Cruzar o passo 5 com o compose seria um guarda
+  diferente do que o plano pede, escrito para o guarda existir.
+- **O compilador lê todo diretório que contém TypeScript.** Acrescentado na
+  Fase 1, em `scripts/typescript-coverage.spec.ts`, porque o `include` do
+  `tsconfig.json` tinha ficado para trás e os dois serviços inteiros passaram
+  pelo `yarn build` sem serem lidos.

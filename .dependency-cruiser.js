@@ -19,8 +19,13 @@
 // O QUE AINDA NÃO ESTÁ AQUI, e a ausência é declarada: a regra que proíbe os
 // specs de compensação de importarem o adaptador de barramento em processo. Ela
 // é o guarda central da Fase 2 e não existe hoje porque não existe
-// `packages/saga` — uma regra sobre um diretório vazio passa verde e dá a
-// impressão de que a proteção já está de pé.
+// `packages/saga` — nem o adaptador em processo, que também é da Fase 2. Uma
+// regra sobre um diretório vazio passa verde e dá a impressão de que a
+// proteção já está de pé.
+//
+// AS TRÊS REGRAS QUE A FASE 1 ACRESCENTOU estão no fim da lista, e todas as
+// três passaram a ter o que proibir neste commit: antes dele não havia
+// `apps/`, não havia `packages/messaging` e não havia `benchmark/`.
 
 /** @type {import('dependency-cruiser').IConfiguration} */
 module.exports = {
@@ -55,6 +60,40 @@ module.exports = {
       severity: 'error',
       from: { path: '^packages/persistence' },
       to: { path: '^packages/domain' },
+    },
+    {
+      name: 'services-do-not-import-each-other',
+      comment:
+        'Um serviço importando o outro é o atalho que apaga a fronteira. O compilador passaria ' +
+        'a aceitar uma chamada que, em produção, atravessa rede, processo e role de banco — e a ' +
+        'quinta armadilha do plano ("a saga que não distribui nada") entraria pela porta da ' +
+        'frente. A comunicação entre serviços é gRPC e broker, nunca import. O `$1` casa o nome ' +
+        'do serviço de origem, de modo que a regra já vale para o laboratório e o gateway das ' +
+        'fases seguintes sem precisar de uma linha nova.',
+      severity: 'error',
+      from: { path: '^apps/([^/]+)/' },
+      to: { path: '^apps/', pathNot: '^apps/$1/' },
+    },
+    {
+      name: 'messaging-does-not-know-the-domain',
+      comment:
+        'O outbox e o inbox transportam ENVELOPE, não agregado. Se a mensageria conhecesse o ' +
+        'domínio, o formato de fio passaria a ser derivado do modelo, e renomear um campo de ' +
+        'uma classe quebraria consumidores já implantados — que é precisamente o que o envelope ' +
+        'versionado de `packages/contracts` existe para impedir.',
+      severity: 'error',
+      from: { path: '^packages/messaging' },
+      to: { path: '^packages/domain' },
+    },
+    {
+      name: 'services-do-not-import-the-benchmark',
+      comment:
+        'O benchmark da §7.3 REINICIA O BANCO: ele apaga prescrições, rebobina sequências e ' +
+        'esvazia filas. Um serviço que o importasse levaria esse botão para dentro do processo ' +
+        'que atende requisição, e um import transitivo bastaria para alguém apertá-lo.',
+      severity: 'error',
+      from: { path: '^apps/' },
+      to: { path: '^benchmark/' },
     },
     {
       name: 'nothing-imports-the-fixtures',

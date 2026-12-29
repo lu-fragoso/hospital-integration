@@ -21,6 +21,7 @@
 // chamada com a conexão de admin e esperando `ehr_app`, TEM de lançar. Sem
 // isso a asserção seria uma afirmação sobre si mesma.
 import { Client } from 'pg'
+import { configurePostgresTypeParsers } from './type-parsers.ts'
 import {
   ADMIN_ROLE,
   ADMIN_USER_VARIABLE,
@@ -89,17 +90,28 @@ export interface ConnectedIdentity {
   readonly isSuperuser: boolean
 }
 
-export async function readConnectedIdentity(client: Client): Promise<ConnectedIdentity> {
-  const result = await client.query<{
-    current_user: string
-    session_user: string
-    is_superuser: boolean
-  }>(
-    `SELECT current_user,
-            session_user,
-            (SELECT rolsuper FROM pg_roles WHERE rolname = current_user) AS is_superuser`,
-  )
-  const row = result.rows[0]
+/**
+ * A consulta de identidade, como TEXTO e num lugar só.
+ *
+ * Ela saiu de dentro de `readConnectedIdentity` na Fase 1, quando o pool do
+ * Kysely (`database.ts`) passou a precisar executar exatamente esta consulta
+ * sobre um executor que não é um `pg.Client`. Duas cópias do mesmo SQL em dois
+ * arquivos é como um lado passa a conferir `session_user` e o outro deixa de
+ * conferir.
+ */
+export const IDENTITY_QUERY =
+  'SELECT current_user AS current_user, ' +
+  'session_user AS session_user, ' +
+  '(SELECT rolsuper FROM pg_roles WHERE rolname = current_user) AS is_superuser'
+
+/** A forma da linha que `IDENTITY_QUERY` devolve, para os dois executores. */
+export interface IdentityRow {
+  readonly current_user: string
+  readonly session_user: string
+  readonly is_superuser: boolean
+}
+
+export function identityFrom(row: IdentityRow | undefined): ConnectedIdentity {
   if (row === undefined) {
     throw new WrongConnectedRole('the identity query returned no row')
   }
@@ -108,6 +120,52 @@ export async function readConnectedIdentity(client: Client): Promise<ConnectedId
     sessionUser: row.session_user,
     isSuperuser: row.is_superuser,
   }
+}
+
+export async function readConnectedIdentity(client: Client): Promise<ConnectedIdentity> {
+  const result = await client.query<IdentityRow>(IDENTITY_QUERY)
+  return identityFrom(result.rows[0])
+}
+
+/**
+ * AS TRÊS REGRAS, numa função só e sem banco nenhum.
+ *
+ * Elas estavam dentro de `assertConnectedAs` e saíram daqui quando o pool do
+ * Kysely passou a precisar das MESMAS três sobre um executor diferente. Duas
+ * implementações da mesma regra é como uma delas deixa de conferir `rolsuper`,
+ * e um teste de permissão rodando como superusuário nunca fica vermelho — o
+ * pior verde deste repositório.
+ *
+ * `where` entra na mensagem porque "a conexão única veio errada" e "a terceira
+ * conexão do pool veio errada" são sintomas diferentes do mesmo defeito.
+ */
+export function checkIdentity(
+  identity: ConnectedIdentity,
+  role: MigrationRole,
+  expectedLoginName: string,
+  where: string,
+): ConnectedIdentity {
+  if (identity.currentUser !== expectedLoginName) {
+    throw new WrongConnectedRole(
+      `expected to be connected as "${expectedLoginName}" (role ${role}) ` +
+        `but current_user is "${identity.currentUser}" on ${where}. A permission test running as ` +
+        'the wrong role cannot fail, which makes it worse than no test.',
+    )
+  }
+  if (identity.sessionUser !== identity.currentUser) {
+    throw new WrongConnectedRole(
+      `session_user "${identity.sessionUser}" differs from current_user ` +
+        `"${identity.currentUser}" on ${where}: the session is authenticated as someone else and ` +
+        'SET ROLE is in play. Effective privileges would not be the ones under test.',
+    )
+  }
+  if (role !== ADMIN_ROLE && identity.isSuperuser) {
+    throw new WrongConnectedRole(
+      `"${identity.currentUser}" is a superuser. Superusers bypass every privilege check, so a ` +
+        'denial test connected as one can never go red.',
+    )
+  }
+  return identity
 }
 
 /**
@@ -122,28 +180,12 @@ export async function assertConnectedAs(
   role: MigrationRole,
   expectedLoginName: string,
 ): Promise<ConnectedIdentity> {
-  const identity = await readConnectedIdentity(client)
-  if (identity.currentUser !== expectedLoginName) {
-    throw new WrongConnectedRole(
-      `expected to be connected as "${expectedLoginName}" (role ${role}) ` +
-        `but current_user is "${identity.currentUser}". A permission test running as the wrong ` +
-        'role cannot fail, which makes it worse than no test.',
-    )
-  }
-  if (identity.sessionUser !== identity.currentUser) {
-    throw new WrongConnectedRole(
-      `session_user "${identity.sessionUser}" differs from current_user ` +
-        `"${identity.currentUser}": the session is authenticated as someone else and SET ROLE is ` +
-        'in play. Effective privileges would not be the ones under test.',
-    )
-  }
-  if (role !== ADMIN_ROLE && identity.isSuperuser) {
-    throw new WrongConnectedRole(
-      `"${identity.currentUser}" is a superuser. Superusers bypass every privilege check, so a ` +
-        'denial test connected as one can never go red.',
-    )
-  }
-  return identity
+  return checkIdentity(
+    await readConnectedIdentity(client),
+    role,
+    expectedLoginName,
+    'a single connection',
+  )
 }
 
 /**
@@ -151,6 +193,7 @@ export async function assertConnectedAs(
  * ela é. Todo caminho deste repositório que fala com o Postgres passa por aqui.
  */
 export async function connectAs(role: MigrationRole, environment: Environment): Promise<Client> {
+  configurePostgresTypeParsers()
   const endpoint = endpointFromEnvironment(environment)
   const user = loginNameOf(role, environment)
   const client = new Client({

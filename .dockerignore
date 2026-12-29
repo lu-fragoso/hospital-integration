@@ -1,0 +1,25 @@
+# O que NÃO entra no contexto de build.
+#
+# `node_modules` é o item que importa: ele tem centenas de megabytes e, pior,
+# carrega os binários nativos da máquina de quem builda. Copiá-lo para dentro
+# de uma imagem Alpine levaria o `@swc/core` do Windows junto, e o `yarn
+# install` do Dockerfile — que existe exatamente para instalar o binário certo —
+# ficaria por cima de um diretório errado.
+node_modules
+**/node_modules
+.yarn/install-state.gz
+.yarn/cache
+.git
+.github
+siblings
+
+# O benchmark NÃO vai para dentro da imagem: ele sobe os seus próprios
+# processos a partir do repositório, na máquina de quem mede, e reinicia o
+# banco. Um benchmark dentro do container de produção seria um botão de apagar
+# dados ao lado do serviço.
+benchmark
+
+# Prosa e artefatos de documentação não mudam o que o serviço faz, e cada um
+# deles no contexto invalida a camada de cache sem motivo.
+docs
+*.md

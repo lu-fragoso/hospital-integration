@@ -13,18 +13,28 @@
 // que pode atravessar, devolve as linhas. O que impede não é a consulta, não é
 // a falta de dado e não é a ausência da tabela — é permissão.
 //
-// Nada aqui é versionado como artefato: não há `results.json` na Fase 0. O
-// artefato guardado que captura esta mesma negação dentro de um JSON é o
-// `benchmark/patient-history/`, e ele nasce na Fase 1, junto com os dois
-// serviços que tornam o fan-out uma alternativa real.
+// ATUALIZADO NA FASE 1. A migration 005 trouxe o esquema de prescrição de
+// verdade: uma prescrição tem N linhas, e `ehr.prescriptions.medication_id`
+// deu lugar a `ehr.prescription_items`. O `JOIN` atravessa a tabela de itens
+// agora, e a pergunta que ele faz ficou MELHOR: "quais prescrições, com que
+// medicamento, e quanto há de cada um na prateleira".
+//
+// O ARTEFATO VERSIONADO que captura esta mesma negação dentro de um JSON é
+// `benchmark/patient-history/results.json`, e ele existe desde a Fase 1. Lá a
+// consulta negada é a do HISTÓRICO (prescrições × dispensações), que é a
+// pergunta que o fan-out substitui; aqui é a de ESTOQUE, que é a mais fácil de
+// reconhecer como "o JOIN que qualquer um escreveria". São duas travessias
+// diferentes da mesma fronteira, e as duas são recusadas com `42501`.
 import { connectAs } from '../packages/persistence/src/connection.ts'
 import { localEnvironment } from '../packages/persistence/src/environment.ts'
 
 const CROSS_SERVICE_JOIN = `
-  SELECT p.id AS prescription_id, p.quantity AS prescribed, s.quantity AS in_stock
+  SELECT p.id AS prescription_id, i.medication_id, i.quantity AS prescribed,
+         s.quantity AS in_stock
     FROM ehr.prescriptions p
-    JOIN pharmacy.stock_items s ON s.medication_id = p.medication_id
-   ORDER BY p.id`
+    JOIN ehr.prescription_items i ON i.prescription_id = p.id
+    JOIN pharmacy.stock_items s ON s.medication_id = i.medication_id
+   ORDER BY p.id, i.line_number`
 
 function write(line = ''): void {
   process.stdout.write(`${line}\n`)
@@ -55,10 +65,16 @@ async function main(): Promise<void> {
     write(`  ${JSON.stringify(identity.rows[0])}`)
     write()
 
-    await attempt('SELECT id, medication_id FROM ehr.prescriptions  -- its own schema', async () => {
-      const result = await ehr.query('SELECT id, medication_id FROM ehr.prescriptions ORDER BY id')
-      return result.rows
-    })
+    await attempt(
+      'SELECT id, medication_id FROM ehr.prescription_items  -- its own schema',
+      async () => {
+        const result = await ehr.query(
+          'SELECT prescription_id, medication_id, quantity FROM ehr.prescription_items ' +
+            'ORDER BY prescription_id, line_number',
+        )
+        return result.rows
+      },
+    )
 
     await attempt('SELECT * FROM pharmacy.stock_items  -- another service', async () => {
       const result = await ehr.query('SELECT * FROM pharmacy.stock_items')

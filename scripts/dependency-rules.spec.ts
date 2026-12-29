@@ -31,8 +31,11 @@ const REPOSITORY_ROOT = process.cwd()
 const DECLARED_RULES = [
   'contracts-are-the-floor',
   'domain-is-pure',
+  'messaging-does-not-know-the-domain',
   'nothing-imports-the-fixtures',
   'persistence-does-not-define-the-domain',
+  'services-do-not-import-each-other',
+  'services-do-not-import-the-benchmark',
 ]
 
 /**
@@ -47,8 +50,11 @@ const DECLARED_RULES = [
 const EXPECTED: Readonly<Record<string, { modules: number; violations: number }>> = {
   'contracts-are-the-floor': { modules: 2, violations: 1 },
   'domain-is-pure': { modules: 2, violations: 1 },
+  'messaging-does-not-know-the-domain': { modules: 2, violations: 1 },
   'nothing-imports-the-fixtures': { modules: 2, violations: 1 },
   'persistence-does-not-define-the-domain': { modules: 2, violations: 1 },
+  'services-do-not-import-each-other': { modules: 2, violations: 1 },
+  'services-do-not-import-the-benchmark': { modules: 2, violations: 1 },
 }
 
 describe('every declared rule has a fixture that trips it', () => {

@@ -7,6 +7,7 @@
     ".": "./index.ts"
   },
   "dependencies": {
+    "kysely": "^0.29.10",
     "pg": "^8.23.1"
   }
 }
