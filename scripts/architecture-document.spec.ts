@@ -21,6 +21,15 @@ const REPOSITORY_ROOT = process.cwd()
 const DIRECTORY = 'docs/arquitetura'
 const index = readFileSync(join(REPOSITORY_ROOT, DIRECTORY, 'index.md'), 'utf8')
 
+/** `.gitattributes` fixa LF, mas um arquivo lido num checkout com CRLF teria `\r` no fim. */
+const LINE_BREAK = /\r?\n/
+
+/** A linha da tabela de situação para um passo, ou `undefined` se ela não existir. */
+function rowFor(step: string): string | undefined {
+  const prefix = `| ${step} |`
+  return index.split(LINE_BREAK).find((line) => line.startsWith(prefix))
+}
+
 /**
  * Os passos marcados `Pronto` hoje, e o arquivo de cada um. Pino literal: um
  * passo que deixe de estar pronto é um ato deliberado, e um arquivo renomeado
@@ -32,6 +41,11 @@ const READY_STEPS: Readonly<Record<string, string>> = {
   '2': '02-condutores-arquiteturais.md',
   '3': '03-estilo-arquitetural.md',
   '4': '04-plataforma-tecnologica.md',
+  // Escritos na Fase 1, na fase que construiu aquilo que eles descrevem. Os
+  // dois reabrem na Fase 4, quando o modelo de leitura acrescentar um
+  // componente e tabelas ao schema `readmodel`.
+  '5': '05-visualizacao-logica.md',
+  '7': '07-persistencia.md',
 }
 
 /**
@@ -55,7 +69,7 @@ const PENDING_MARKERS: readonly { readonly name: string; readonly pattern: RegEx
 describe('the index and the files agree', () => {
   it('lists all thirteen steps', () => {
     for (let step = 1; step <= 13; step += 1) {
-      expect(index, `step ${step}`).toMatch(new RegExp(`^\\| ${step} \\|`, 'm'))
+      expect(rowFor(String(step)), `step ${step}`).toBeDefined()
     }
   })
 
@@ -74,10 +88,21 @@ describe('the index and the files agree', () => {
 })
 
 describe('a step marked ready carries no pending marker', () => {
-  it('scans every ready step, and there are four of them', () => {
+  it('scans every ready step, and there are six of them', () => {
     // O piso da varredura: sem ele, um filtro que parasse de casar deixaria
     // este bloco verde tendo lido zero arquivos.
-    expect(Object.keys(READY_STEPS)).toHaveLength(4)
+    expect(Object.keys(READY_STEPS)).toHaveLength(6)
+  })
+
+  it('says which steps are ready in the index, by number', () => {
+    // O índice e os arquivos têm de concordar sobre QUAIS passos estão
+    // prontos, não só sobre quantos. Um arquivo escrito e não declarado no
+    // índice é o começo do descolamento que este guarda existe para pegar.
+    for (const step of Object.keys(READY_STEPS)) {
+      const row = rowFor(step)
+      expect(row, `step ${step} has no row in the index`).toBeDefined()
+      expect(row, `step ${step}`).toContain('**Pronto')
+    }
   })
 
   it('finds no TODO, TBD, FIXME or "a escrever" in any of them', () => {

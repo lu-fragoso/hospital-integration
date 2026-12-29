@@ -58,6 +58,8 @@ const ANCHORS_BY_FILE: Readonly<Record<string, number>> = {
   'docs/arquitetura/02-condutores-arquiteturais.md': 0,
   'docs/arquitetura/03-estilo-arquitetural.md': 0,
   'docs/arquitetura/04-plataforma-tecnologica.md': 0,
+  'docs/arquitetura/05-visualizacao-logica.md': 0,
+  'docs/arquitetura/07-persistencia.md': 0,
 }
 
 describe('the local artefacts are part of the anchor root', () => {

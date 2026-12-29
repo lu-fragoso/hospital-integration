@@ -117,6 +117,8 @@ export const PROSE_FILES = [
   'docs/arquitetura/02-condutores-arquiteturais.md',
   'docs/arquitetura/03-estilo-arquitetural.md',
   'docs/arquitetura/04-plataforma-tecnologica.md',
+  'docs/arquitetura/05-visualizacao-logica.md',
+  'docs/arquitetura/07-persistencia.md',
 ] as const
 
 export interface ProseFile {
