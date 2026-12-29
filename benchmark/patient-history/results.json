@@ -1,0 +1,182 @@
+{
+  "$comment": [
+    "O CUSTO DA AUTONOMIA DE DADOS, medido. Gerado por",
+    "benchmark/patient-history/run.ts; nao edite a mao.",
+    "",
+    "Este arquivo e commitado TRES FASES ANTES da solucao. O CQRS chega na",
+    "Fase 4; aqui ha o problema, com evidencia executavel, e nada que o",
+    "resolva. Ver o README ao lado.",
+    "",
+    "Todo numero daqui sai de servidores de verdade, de um Postgres de",
+    "verdade e de um broker de verdade. Nenhum relogio entra no arquivo:",
+    "as respostas medidas carregam identificadores, estados e dias de",
+    "calendario, e a unidade de toda contagem e discreta."
+  ],
+  "question": "the complete history of a patient: every prescription, and for each one whether the pharmacy dispensed it",
+  "fixture": {
+    "patientId": "PAT-0001",
+    "resetConnectionsRequired": 2,
+    "resetRoles": [
+      "ehr_app",
+      "pharmacy_app"
+    ],
+    "whyTwoConnections": "no single role may touch both schemas, so even cleaning the demonstration database costs two connections",
+    "issuedPrescription": "PRE-00003",
+    "forwardPath": {
+      "drives": 3,
+      "published": [
+        "EVT-EHR-00001",
+        "EVT-PHA-00001",
+        "EVT-PHA-00002",
+        "EVT-EHR-00002"
+      ],
+      "handled": [
+        "EVT-EHR-00001",
+        "EVT-PHA-00002"
+      ]
+    }
+  },
+  "strategies": {
+    "fan_out": {
+      "available": true,
+      "servicesThatMustBeUp": 2,
+      "serviceNames": [
+        "ehr",
+        "pharmacy"
+      ],
+      "requests": 2,
+      "sequentialRequests": 2,
+      "parallelisableRequests": 0,
+      "whyNothingIsParallelisable": "the pharmacy has no notion of a patient, so the list of prescription ids can only come from the EHR; the second call cannot start before the first one answers",
+      "responseBytes": {
+        "ehr": 684,
+        "pharmacy": 107,
+        "total": 791
+      },
+      "requestTargetBytes": {
+        "ehr": 32,
+        "pharmacy": 52,
+        "total": 84
+      },
+      "bytesCounted": "response bodies as received, and request targets (path and query string)",
+      "bytesNotCounted": "HTTP headers, TCP framing, and everything the harness does — the counted numbers are cross-checked against the content-length each server declared",
+      "calls": [
+        {
+          "service": "ehr",
+          "method": "GET",
+          "target": "/patients/PAT-0001/prescriptions",
+          "status": 200,
+          "requestTargetBytes": 32,
+          "responseBytes": 684,
+          "declaredContentLength": 684
+        },
+        {
+          "service": "pharmacy",
+          "method": "GET",
+          "target": "/dispensations?prescriptionIds=PRE-00001%2CPRE-00003",
+          "status": 200,
+          "requestTargetBytes": 52,
+          "responseBytes": 107,
+          "declaredContentLength": 107
+        }
+      ],
+      "answer": [
+        {
+          "prescriptionId": "PRE-00001",
+          "status": "pending",
+          "dispensationId": null
+        },
+        {
+          "prescriptionId": "PRE-00003",
+          "status": "fulfilled",
+          "dispensationId": "DSP-00001"
+        }
+      ],
+      "sameDataGuard": {
+        "comparedAgainst": "the privileged cross-schema JOIN, which is the query the fan-out exists to replace",
+        "agrees": true,
+        "prescriptionIds": [
+          "PRE-00001",
+          "PRE-00003"
+        ]
+      }
+    }
+  },
+  "comparison": {
+    "readModel": {
+      "available": false,
+      "arrivesInPhase": 4,
+      "note": "there is no second column yet. The read model is built in phase 4, and the fan-out is not deleted when it arrives: both strategies stay side by side in this file"
+    }
+  },
+  "deniedJoin": {
+    "statement": "SELECT p.id AS prescription_id, p.status, d.id AS dispensation_id FROM ehr.prescriptions p LEFT JOIN pharmacy.dispensations d ON d.prescription_id = p.id WHERE p.patient_id = $1 ORDER BY p.id",
+    "connectedAs": {
+      "currentUser": "ehr_app",
+      "isSuperuser": false
+    },
+    "outcome": "denied",
+    "sqlstate": "42501",
+    "messageRecorded": false,
+    "whyTheMessageIsNotRecorded": "the SQLSTATE is the contract; the message text changes with locale and server version, and an artifact that pinned it would break on a machine that speaks another language",
+    "control": {
+      "describedAs": "the same statement, run by a role that may cross both schemas",
+      "outcome": "ok",
+      "rows": 2,
+      "answer": [
+        {
+          "prescriptionId": "PRE-00001",
+          "status": "pending",
+          "dispensationId": null
+        },
+        {
+          "prescriptionId": "PRE-00003",
+          "status": "fulfilled",
+          "dispensationId": "DSP-00001"
+        }
+      ]
+    }
+  },
+  "tornRead": {
+    "howItWasForced": "an explicit barrier between the two reads of the fan-out, awaited to completion — not a race. A demonstration that depends on winning a race is one that sometimes does not happen",
+    "interleavedWrite": "the forward path of the issued prescription ran to completion: stock reserved, dispensation confirmed, prescription marked fulfilled",
+    "observed": {
+      "prescriptionId": "PRE-00003",
+      "statusReportedByTheEhr": "pending",
+      "dispensationReportedByThePharmacy": "DSP-00001"
+    },
+    "databaseBeforeTheWrite": {
+      "prescriptionId": "PRE-00003",
+      "status": "pending",
+      "dispensationId": null
+    },
+    "databaseAfterTheWrite": {
+      "prescriptionId": "PRE-00003",
+      "status": "fulfilled",
+      "dispensationId": "DSP-00001"
+    },
+    "theObservedCombinationWasNeverInTheDatabase": true,
+    "control": {
+      "describedAs": "the same fan-out with nothing written between the two reads",
+      "observed": {
+        "prescriptionId": "PRE-00003",
+        "statusReportedByTheEhr": "fulfilled",
+        "dispensationReportedByThePharmacy": "DSP-00001"
+      },
+      "consistent": true
+    }
+  },
+  "serviceOutage": {
+    "describedAs": "the same fan-out, run once with both services up and once with the pharmacy process killed",
+    "withEveryServiceUp": {
+      "completed": true,
+      "prescriptions": 2
+    },
+    "withThePharmacyDown": {
+      "completed": false,
+      "failedAtService": "pharmacy",
+      "errorCode": "ECONNREFUSED"
+    },
+    "servicesThatMustBeUp": 2
+  }
+}

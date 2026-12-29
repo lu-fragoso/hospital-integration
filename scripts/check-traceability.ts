@@ -18,7 +18,13 @@ import {
   loadTraceability,
   verifyAgainstSiblings,
 } from './traceability.ts'
-import { anchorRoot, extractAnchors, findMismatches, readProseFiles } from './prose-guard.ts'
+import {
+  anchorRoot,
+  extractAnchors,
+  findMismatches,
+  readLocalResults,
+  readProseFiles,
+} from './prose-guard.ts'
 
 const root = process.cwd()
 const document = loadTraceability(root)
@@ -36,10 +42,12 @@ problems.push(...online.problems)
 const prose = readProseFiles(root)
 const anchors = prose.flatMap((file) => extractAnchors(file.file, file.markdown))
 try {
-  for (const mismatch of findMismatches(anchors, anchorRoot(document))) {
+  // A raiz tem duas metades desde a Fase 1: a rastreabilidade do irmão e os
+  // `results.json` deste repositório.
+  for (const mismatch of findMismatches(anchors, anchorRoot(document, readLocalResults(root)))) {
     problems.push(
       `${mismatch.file} says ${mismatch.written} for hi:${mismatch.path}, ` +
-        `traceability.json says ${mismatch.actual}`,
+        `but the anchor root says ${mismatch.actual}`,
     )
   }
 } catch (error) {

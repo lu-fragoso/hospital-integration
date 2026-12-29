@@ -20,18 +20,21 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
+  LOCAL_RESULTS,
   PROSE_FILES,
   anchorRoot,
   asProse,
   extractAnchors,
   findMismatches,
+  readLocalResults,
   readProseFiles,
 } from './prose-guard.ts'
 import { loadTraceability } from './traceability.ts'
 
 const REPOSITORY_ROOT = process.cwd()
 const document = loadTraceability(REPOSITORY_ROOT)
-const root = anchorRoot(document)
+const results = readLocalResults(REPOSITORY_ROOT)
+const root = anchorRoot(document, results)
 const proseFiles = readProseFiles(REPOSITORY_ROOT)
 const anchors = proseFiles.flatMap((file) => extractAnchors(file.file, file.markdown))
 
@@ -49,12 +52,39 @@ const anchors = proseFiles.flatMap((file) => extractAnchors(file.file, file.mark
  */
 const ANCHORS_BY_FILE: Readonly<Record<string, number>> = {
   'README.md': 11,
+  'benchmark/patient-history/README.md': 12,
   'docs/arquitetura/index.md': 0,
   'docs/arquitetura/01-visualizacao-de-negocio.md': 0,
   'docs/arquitetura/02-condutores-arquiteturais.md': 0,
   'docs/arquitetura/03-estilo-arquitetural.md': 0,
   'docs/arquitetura/04-plataforma-tecnologica.md': 0,
 }
+
+describe('the local artefacts are part of the anchor root', () => {
+  it('knows the benchmarks by a literal list', () => {
+    expect([...LOCAL_RESULTS]).toEqual(['patient-history'])
+    expect(Object.keys(results)).toEqual(['patient-history'])
+  })
+
+  it('resolves an anchor into the local artefact, not only into the traceability file', () => {
+    // Sem este teste, a metade `results` da raiz poderia estar vazia e os
+    // testes de divergência passariam verdes por não acharem o caminho —
+    // `findMismatches` lançaria, e um `expect(...).toEqual([])` sobre zero
+    // âncoras continuaria verde.
+    expect(
+      findMismatches(
+        [
+          {
+            file: 'x.md',
+            written: '42501',
+            path: 'results[patient-history].deniedJoin.sqlstate',
+          },
+        ],
+        root,
+      ),
+    ).toEqual([])
+  })
+})
 
 describe('the prose guard scans what it says it scans', () => {
   it('knows the prose files by a literal list, not a glob', () => {

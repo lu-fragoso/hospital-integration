@@ -29,9 +29,11 @@
 // possível. A mitigação é de redação — o texto evita adjetivo de desempenho e,
 // onde ele for inevitável, a frase seguinte traz o número ancorado.
 //
-// NA FASE 0 A RAIZ DE RESOLUÇÃO É SÓ O `traceability.json`, porque não há
-// nenhum `results.json` local ainda. A partir da Fase 1 os artefatos locais
-// entram na mesma raiz, sob a chave `results`.
+// A RAIZ DE RESOLUÇÃO tem duas metades. `decisions[...]` resolve dentro do
+// `docs/traceability.json` — as citações ao repositório irmão. `results[...]`
+// resolve dentro dos `benchmark/*/results.json` DESTE repositório, que a Fase
+// 1 trouxe. As duas na mesma raiz porque a prosa não distingue: um número é um
+// número, e todo número publicado tem de resolver em algum lugar verificável.
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { resolvePath, type Traceability } from './traceability.ts'
@@ -109,6 +111,7 @@ export function findMismatches(
  */
 export const PROSE_FILES = [
   'README.md',
+  'benchmark/patient-history/README.md',
   'docs/arquitetura/index.md',
   'docs/arquitetura/01-visualizacao-de-negocio.md',
   'docs/arquitetura/02-condutores-arquiteturais.md',
@@ -128,7 +131,33 @@ export function readProseFiles(repositoryRoot: string): readonly ProseFile[] {
   }))
 }
 
-/** A raiz em que as âncoras resolvem. Hoje, só a rastreabilidade. */
-export function anchorRoot(traceability: Traceability): unknown {
-  return traceability
+/**
+ * Os artefatos locais, lidos do disco.
+ *
+ * Lista LITERAL, como `PROSE_FILES` e pelo mesmo motivo: um benchmark novo
+ * entra aqui de propósito. Uma glob que deixasse de casar resolveria zero
+ * âncoras e o guarda ficaria verde sem ter lido nada — e `prose-guard.spec.ts`
+ * pina a contagem exata por arquivo justamente para que isso fique vermelho.
+ */
+export const LOCAL_RESULTS = ['patient-history'] as const
+
+export function readLocalResults(repositoryRoot: string): Record<string, unknown> {
+  const results: Record<string, unknown> = {}
+  for (const name of LOCAL_RESULTS) {
+    results[name] = JSON.parse(
+      readFileSync(join(repositoryRoot, 'benchmark', name, 'results.json'), 'utf8'),
+    ) as unknown
+  }
+  return results
+}
+
+/**
+ * A raiz em que as âncoras resolvem: a rastreabilidade mais os artefatos
+ * locais, sob a chave `results`.
+ */
+export function anchorRoot(
+  traceability: Traceability,
+  results: Record<string, unknown>,
+): unknown {
+  return { ...traceability, results }
 }
