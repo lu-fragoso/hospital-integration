@@ -51,7 +51,7 @@ const anchors = proseFiles.flatMap((file) => extractAnchors(file.file, file.mark
  * SEM âncora passa intacto, e a mitigação é de redação, não de ferramenta.
  */
 const ANCHORS_BY_FILE: Readonly<Record<string, number>> = {
-  'README.md': 11,
+  'README.md': 16,
   'benchmark/patient-history/README.md': 12,
   'docs/arquitetura/index.md': 0,
   'docs/arquitetura/01-visualizacao-de-negocio.md': 0,
