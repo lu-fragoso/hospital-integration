@@ -157,9 +157,21 @@ export class OutboxRelay<DB> {
   /**
    * Uma passada. Publica o que está pendente e marca o que publicou.
    *
-   * A ORDEM DENTRO DA TRANSAÇÃO É DELIBERADA: publica, depois marca. O
-   * inverso — marcar e publicar — perderia o evento se a publicação falhasse,
-   * e perder é pior que duplicar quando existe um inbox do outro lado.
+   * O QUE GARANTE QUE NENHUM EVENTO SE PERDE é a MARCA estar dentro da MESMA
+   * transação que leu as linhas pendentes: uma publicação que falha derruba a
+   * marca junto, e o evento continua pendente para a próxima passada.
+   *
+   * A ordem entre publicar e marcar, DENTRO desta transação, NÃO é o que dá
+   * essa garantia — e isto está escrito porque a primeira versão do comentário
+   * dizia que era. A inversão foi construída como mutação (marcar antes,
+   * publicar depois) e a suíte continuou VERDE, com razão: as duas gravações
+   * commitam juntas ou não commitam, então a ordem entre elas é invisível de
+   * fora. O que a ordem compra é mais modesto: uma publicação que falha falha
+   * antes de qualquer escrita, e a transação fica mais curta.
+   *
+   * O que de fato não pode mudar é a publicação sair de dentro da transação.
+   * Publicar depois do `COMMIT` reintroduziria a janela que este padrão
+   * existe para fechar.
    */
   async tick(): Promise<OutboxTick> {
     return this.database.transaction().execute(async (transaction) => {
