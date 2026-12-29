@@ -99,6 +99,34 @@ describe('the outbox writes inside the caller transaction', () => {
     expect(pending[0]?.payload).toEqual(record('EVT-TEST-00001').payload)
   })
 
+  it('CONSTRUCTED FAILURE: returns them in NUMERIC order across a digit boundary', async () => {
+    // A REGRESSÃO QUE ESTE TESTE FECHA, e ela não foi imaginada: foi
+    // encontrada pelo artefato da §7.3 regenerando diferente numa base fria.
+    //
+    // A consulta selecionava `sequence::text AS sequence` e ordenava por
+    // `sequence`. O Postgres resolve `ORDER BY` contra os APELIDOS DE SAÍDA
+    // antes das colunas da tabela, então a ordenação virou textual: `'10'`
+    // antes de `'9'`. Com o contador de um dígito tudo parecia certo; ao
+    // cruzar a dezena, o relay publicava `dispensation.confirmed` ANTES de
+    // `stock.reserved`.
+    //
+    // Três linhas atravessando a dezena, e a ordem devolvida tem de ser a
+    // numérica. Com o defeito, este teste fica vermelho.
+    await sql`ALTER TABLE outbox ALTER COLUMN sequence RESTART WITH 8`.execute(database)
+    await database.transaction().execute(async (transaction) => {
+      for (const n of [8, 9, 10]) {
+        await appendToOutbox(transaction, record(`EVT-ORDER-000${n}`))
+      }
+    })
+    const pending = await readPendingOutbox(database, 10)
+    expect(pending.map((event) => event.eventId)).toEqual([
+      'EVT-ORDER-0008',
+      'EVT-ORDER-0009',
+      'EVT-ORDER-00010',
+    ])
+    expect(pending.map((event) => event.sequence)).toEqual(['8', '9', '10'])
+  })
+
   it('writes nothing when the caller transaction rolls back', async () => {
     // É o ponto inteiro do padrão: o evento e o estado commitam juntos ou não
     // commitam. Se esta asserção caísse, haveria evento sem estado.

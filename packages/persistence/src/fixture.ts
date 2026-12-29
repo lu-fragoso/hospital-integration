@@ -77,6 +77,12 @@ export async function resetToSeed(environment: Environment): Promise<ResetReport
     )
     await ehr.query('DELETE FROM ehr.outbox')
     await ehr.query('DELETE FROM ehr.inbox')
+    // A coluna `sequence` do outbox é uma IDENTITY, e apagar as linhas não a
+    // rebobina. Deixá-la correr não mudaria nenhum artefato — `sequence` não
+    // entra em `results.json` —, mas deixaria o benchmark medindo um banco
+    // cujo estado depende de quantas vezes ele já rodou, que é o oposto do que
+    // "comece sempre do mesmo estado" significa.
+    await ehr.query('ALTER TABLE ehr.outbox ALTER COLUMN sequence RESTART WITH 1')
     await ehr.query(`DELETE FROM ehr.patient_allergies WHERE patient_id NOT IN (${seededPatients})`)
     await ehr.query(`DELETE FROM ehr.patients WHERE id NOT IN (${seededPatients})`)
     // `setval(seq, n)` deixa o PRÓXIMO `nextval` em n+1; `setval(seq, 1, false)`
@@ -104,6 +110,7 @@ export async function resetToSeed(environment: Environment): Promise<ResetReport
     await pharmacy.query('DELETE FROM pharmacy.reservations')
     await pharmacy.query('DELETE FROM pharmacy.outbox')
     await pharmacy.query('DELETE FROM pharmacy.inbox')
+    await pharmacy.query('ALTER TABLE pharmacy.outbox ALTER COLUMN sequence RESTART WITH 1')
     for (const item of SEEDED_STOCK) {
       await pharmacy.query(
         'UPDATE pharmacy.stock_items SET quantity = $2, reserved = 0 WHERE medication_id = $1',

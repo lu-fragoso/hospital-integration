@@ -69,15 +69,31 @@ interface PendingRow {
   readonly occurred_at: Date
   readonly payload_version: number
   readonly payload: Record<string, unknown>
-  readonly sequence: string
+  readonly sequence_number: string
 }
 
 /**
- * O que está pendente, em ordem de gravação, travado para esta transação.
+ * O que está pendente, EM ORDEM DE GRAVAÇÃO, travado para esta transação.
  *
  * `FOR UPDATE SKIP LOCKED` é o que permite dois processos do mesmo serviço
  * rodarem o relay sem publicarem o mesmo evento duas vezes: o segundo pula as
  * linhas que o primeiro já segura, em vez de ficar bloqueado atrás delas.
+ *
+ * ───────────────────────────────────────────────────────────────────────────
+ * `ORDER BY outbox.sequence` É QUALIFICADO, E A QUALIFICAÇÃO É UM CONSERTO.
+ *
+ * A primeira versão selecionava `sequence::text AS sequence` e ordenava por
+ * `sequence`. O Postgres resolve `ORDER BY` contra os APELIDOS DE SAÍDA antes
+ * de olhar as colunas da tabela, então a ordenação passou a ser sobre o TEXTO:
+ * `'10'` vem antes de `'9'`. Enquanto o contador tinha um dígito, a ordem
+ * estava certa; ao cruzar a dezena, dois eventos trocavam de lugar.
+ *
+ * Ele foi encontrado pelo artefato da §7.3, que regenerou diferente numa base
+ * fria — e a consequência real é maior que um arquivo: o relay publicava
+ * `dispensation.confirmed` antes de `stock.reserved`. O apelido mudou de nome
+ * E a ordenação foi qualificada, de modo que nenhum apelido futuro consiga
+ * sequestrá-la de novo. `outbox.spec.ts` tem a falha construída: três linhas
+ * cruzando a dezena, e a ordem devolvida tem de ser numérica.
  */
 export async function readPendingOutbox(
   executor: SqlExecutor,
@@ -85,10 +101,10 @@ export async function readPendingOutbox(
 ): Promise<readonly PendingEvent[]> {
   const result = await sql<PendingRow>`
     SELECT event_id, event_type, correlation_id, occurred_at, payload_version, payload,
-           sequence::text AS sequence
+           sequence::text AS sequence_number
       FROM outbox
      WHERE published_at IS NULL
-     ORDER BY sequence
+     ORDER BY outbox.sequence
      LIMIT ${limit}
        FOR UPDATE SKIP LOCKED
   `.execute(executor)
@@ -99,7 +115,7 @@ export async function readPendingOutbox(
     occurredAt: isoUtc(row.occurred_at),
     payloadVersion: row.payload_version,
     payload: row.payload,
-    sequence: row.sequence,
+    sequence: row.sequence_number,
   }))
 }
 
