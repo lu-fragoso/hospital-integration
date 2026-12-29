@@ -21,7 +21,7 @@ import { CountingClock } from './clock.ts'
 import { CountingIdFactory, SequenceIdFactory } from './identity.ts'
 import { appendToOutbox, readPendingOutbox, OutboxRelay, type EventPublisher, type PendingEvent } from './outbox.ts'
 import { claimMessage, countProcessed, processOnce } from './inbox.ts'
-import { BrokerSession, brokerUrlFromEnvironment, queuePrefixOf } from './broker.ts'
+import { BrokerSession, brokerUrlFromEnvironment, topologyPrefixOf } from './broker.ts'
 import { QueueConsumer, readDelivery } from './consumer.ts'
 import { MessagingPump, PumpDidNotSettle } from './pump.ts'
 
@@ -29,7 +29,8 @@ const environment = localEnvironment()
 const pool = poolAs('ehr_app', environment)
 const database = databaseFor<Record<string, never>>('ehr_app', pool, environment)
 
-/** A fila deste arquivo, com prefixo próprio: ver `queuePrefixOf`. */
+/** A topologia deste arquivo, isolada da do compose: ver `topologyPrefixOf`. */
+const TOPOLOGY_PREFIX = 'test.'
 const QUEUE = 'test.messaging-spec'
 
 // A sessão de broker abre num `beforeAll` e não no topo do módulo: o
@@ -39,7 +40,7 @@ const QUEUE = 'test.messaging-spec'
 let broker: BrokerSession
 
 beforeAll(async () => {
-  broker = await BrokerSession.open(brokerUrlFromEnvironment(environment))
+  broker = await BrokerSession.open(brokerUrlFromEnvironment(environment), TOPOLOGY_PREFIX)
   await broker.declareExchange()
   await broker.declareQueue({ queue: QUEUE, routingKeys: ['prescription.created'] })
 })
@@ -171,10 +172,10 @@ describe('the relay publishes only when it is ticked', () => {
   })
 
   it('leaves the row pending when the publish fails', async () => {
-    // Publicar e marcar estão na MESMA transação, e a ordem é publicar
-    // primeiro. Uma publicação que falha derruba a marca junto, e o evento
-    // continua pendente — perder é pior que duplicar quando há inbox do outro
-    // lado.
+    // Publicar e marcar estão na MESMA transação: uma publicação que falha
+    // derruba a marca junto, e o evento continua pendente para a próxima
+    // passada. É a marca estar dentro da transação que dá essa garantia — não
+    // a ordem entre as duas. Ver o comentário de `tick`.
     const publisher = recordingPublisher()
     publisher.fail = true
     const relay = new OutboxRelay(database, publisher, CountingClock.from('2026-03-01T09:00:00.000Z'))
@@ -321,7 +322,7 @@ describe('the broker is the real one', () => {
     const message = await broker.fetch(QUEUE)
     expect(message).not.toBeNull()
     if (message === null) throw new Error('unreachable')
-    expect(message.fields.exchange).toBe(EXCHANGE)
+    expect(message.fields.exchange).toBe(broker.exchange)
     expect(message.fields.routingKey).toBe('prescription.created')
     expect(message.properties.messageId).toBe('EVT-TEST-00020')
     const delivered = readDelivery(
@@ -347,10 +348,17 @@ describe('the broker is the real one', () => {
     )
   })
 
-  it('reads the queue prefix from the environment and refuses a bad one', () => {
-    expect(queuePrefixOf({})).toBe('')
-    expect(queuePrefixOf({ HOSPITAL_QUEUE_PREFIX: 'benchmark.' })).toBe('benchmark.')
-    expect(() => queuePrefixOf({ HOSPITAL_QUEUE_PREFIX: 'a b' })).toThrow(/may only contain/)
+  it('reads the topology prefix from the environment and refuses a bad one', () => {
+    expect(topologyPrefixOf({})).toBe('')
+    expect(topologyPrefixOf({ HOSPITAL_TOPOLOGY_PREFIX: 'benchmark.' })).toBe('benchmark.')
+    expect(() => topologyPrefixOf({ HOSPITAL_TOPOLOGY_PREFIX: 'a b' })).toThrow(/may only contain/)
+  })
+
+  it('names the exchange with the prefix, so two topologies never cross', () => {
+    // A metade do problema que só apareceu no `docker compose up`: com o
+    // exchange compartilhado, tudo o que a suíte publica chega também à fila
+    // da instância do compose.
+    expect(broker.exchange).toBe(`${TOPOLOGY_PREFIX}${EXCHANGE}`)
   })
 })
 

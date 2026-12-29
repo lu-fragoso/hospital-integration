@@ -16,6 +16,7 @@ import {
   closeServer,
   createJsonServer,
   listen,
+  topologyPrefixOf,
   BrokerSession,
   MessagingPump,
   OutboxRelay,
@@ -78,7 +79,10 @@ export async function startEhr(
   const connection = openEhrDatabase(environment)
 
   const queue = prescriptionFlowQueue(environment)
-  const broker = await BrokerSession.open(brokerUrlFromEnvironment(environment))
+  const broker = await BrokerSession.open(
+    brokerUrlFromEnvironment(environment),
+    topologyPrefixOf(environment),
+  )
   await broker.declareExchange()
   await broker.declareQueue({ queue, routingKeys: PRESCRIPTION_FLOW_ROUTING_KEYS })
 

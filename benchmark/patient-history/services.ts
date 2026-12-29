@@ -41,19 +41,16 @@ export const BENCHMARK_PORTS = {
 export const BENCHMARK_CLOCK = 'fixed:2026-03-01T09:00:00.000Z'
 
 /**
- * O PREFIXO DE FILA DO BENCHMARK.
+ * O PREFIXO DE TOPOLOGIA DO BENCHMARK — ele nomeia o exchange E a fila.
  *
- * Sem ele, a cópia do Prontuário que este arquivo sobe e a que o
- * `docker compose` sobe se ligariam à mesma fila durável e disputariam as
- * mensagens. Metade dos eventos iria para a instância errada, e o artefato
- * deixaria de regenerar idêntico — exatamente do jeito que só aparece quando
- * as duas rodam juntas, que é quando ninguém está olhando.
- *
- * Isto não foi previsto: foi encontrado com o artefato na mão, numa execução
- * em que dois eventos trocaram de ordem porque uma instância esquecida ainda
- * consumia a fila.
+ * Sem ele, a cópia dos serviços que este arquivo sobe e a que o
+ * `docker compose` sobe viveriam na mesma topologia: disputariam as mesmas
+ * mensagens, e tudo o que esta publicasse chegaria à fila daquela. As duas
+ * metades do problema foram encontradas rodando, não previstas — a primeira
+ * com o artefato trocando a ordem de dois eventos, a segunda com o
+ * `docker compose up` drenando um acúmulo de mensagens de teste.
  */
-export const BENCHMARK_QUEUE_PREFIX = 'benchmark.'
+export const BENCHMARK_TOPOLOGY_PREFIX = 'benchmark.'
 
 export interface ServiceHandle {
   readonly name: string
@@ -115,7 +112,7 @@ function startOne(specification: ServiceSpecification): Promise<ServiceHandle> {
         ...process.env,
         ...specification.environment,
         HOSPITAL_CLOCK: BENCHMARK_CLOCK,
-        HOSPITAL_QUEUE_PREFIX: BENCHMARK_QUEUE_PREFIX,
+        HOSPITAL_TOPOLOGY_PREFIX: BENCHMARK_TOPOLOGY_PREFIX,
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     },

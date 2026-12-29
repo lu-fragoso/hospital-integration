@@ -55,7 +55,7 @@ import {
   appendToOutbox,
   isoUtc,
   processOnce,
-  queuePrefixOf,
+  topologyPrefixOf,
   type BrokerEnvironment,
   type Clock,
   type DeliveredMessage,
@@ -70,14 +70,15 @@ import type { PharmacyCommandClient } from './pharmacy-client.ts'
 /**
  * A fila do Prontuário e as chaves que ela recebe.
  *
- * O nome base é fixo; o PREFIXO vem do ambiente (`queuePrefixOf`), e existe
- * para que duas cópias do serviço — a do compose e a que o benchmark sobe para
- * medir — não disputem a mesma fila durável. Ver `packages/messaging/src/broker.ts`.
+ * O nome base é fixo; o PREFIXO vem do ambiente (`topologyPrefixOf`) e nomeia
+ * também o exchange, de modo que a instância do compose e a que a suíte sobe
+ * para exercitar sejam dois sistemas inteiros e isolados. Ver
+ * `packages/messaging/src/broker.ts`.
  */
 export const PRESCRIPTION_FLOW_QUEUE_BASE = 'ehr.prescription-flow'
 
 export function prescriptionFlowQueue(environment: BrokerEnvironment): string {
-  return `${queuePrefixOf(environment)}${PRESCRIPTION_FLOW_QUEUE_BASE}`
+  return `${topologyPrefixOf(environment)}${PRESCRIPTION_FLOW_QUEUE_BASE}`
 }
 
 export const PRESCRIPTION_FLOW_ROUTING_KEYS: readonly EventType[] = [

@@ -19,7 +19,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { connectAs, localEnvironment, resetToSeed } from '@hospital/persistence'
 import { brokerUrlFromEnvironment, BrokerSession } from '@hospital/messaging'
 import {
-  BENCHMARK_QUEUE_PREFIX,
+  BENCHMARK_TOPOLOGY_PREFIX,
   startServices,
   type StartedServices,
 } from '../benchmark/patient-history/services.ts'
@@ -34,7 +34,7 @@ const environment = localEnvironment()
  * o nome base mudar, `apps/ehr/src/service.ts` e esta linha discordam, e o
  * teste de drenagem abaixo fica vermelho — que é o lugar certo para descobrir.
  */
-const QUEUE = `${BENCHMARK_QUEUE_PREFIX}ehr.prescription-flow`
+const QUEUE = `${BENCHMARK_TOPOLOGY_PREFIX}ehr.prescription-flow`
 
 let services: StartedServices
 let broker: BrokerSession
@@ -96,7 +96,7 @@ async function settle(): Promise<{ drives: number; published: string[]; handled:
 
 beforeAll(async () => {
   services = await startServices()
-  broker = await BrokerSession.open(brokerUrlFromEnvironment(environment))
+  broker = await BrokerSession.open(brokerUrlFromEnvironment(environment), BENCHMARK_TOPOLOGY_PREFIX)
 })
 
 afterAll(async () => {

@@ -40,7 +40,7 @@ import {
 } from './fan-out.ts'
 import { prescriptionFlowQueue } from '@hospital/ehr'
 import { brokerUrlFromEnvironment, BrokerSession } from '@hospital/messaging'
-import { BENCHMARK_QUEUE_PREFIX, startServices, type StartedServices } from './services.ts'
+import { BENCHMARK_TOPOLOGY_PREFIX, startServices, type StartedServices } from './services.ts'
 
 /**
  * Onde o artefato mora.
@@ -355,9 +355,12 @@ async function resetWorld(
 export async function measurePatientHistory(
   environment: Environment = localEnvironment(),
 ): Promise<PatientHistoryResults> {
-  const queue = prescriptionFlowQueue({ HOSPITAL_QUEUE_PREFIX: BENCHMARK_QUEUE_PREFIX })
+  const queue = prescriptionFlowQueue({ HOSPITAL_TOPOLOGY_PREFIX: BENCHMARK_TOPOLOGY_PREFIX })
   const services = await startServices()
-  const broker = await BrokerSession.open(brokerUrlFromEnvironment(environment))
+  const broker = await BrokerSession.open(
+    brokerUrlFromEnvironment(environment),
+    BENCHMARK_TOPOLOGY_PREFIX,
+  )
   try {
     // ── FASE A — a linha de base: fan-out sobre um histórico já assentado.
     const { reset: resetReport } = await resetWorld(environment, broker, queue)

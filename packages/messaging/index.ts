@@ -34,7 +34,7 @@ export {
 } from './src/inbox.ts'
 export {
   brokerUrlFromEnvironment,
-  queuePrefixOf,
+  topologyPrefixOf,
   BrokerSession,
   MissingBrokerConfiguration,
   type BrokerEnvironment,

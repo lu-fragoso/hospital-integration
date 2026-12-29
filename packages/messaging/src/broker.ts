@@ -80,27 +80,30 @@ export function brokerUrlFromEnvironment(environment: BrokerEnvironment): string
 }
 
 /**
- * O PREFIXO DE FILA, e por que ele existe.
+ * O PREFIXO DE TOPOLOGIA — ele nomeia o EXCHANGE e as FILAS, e existe por uma
+ * razão que foi encontrada rodando, não prevista.
  *
- * Duas cópias do mesmo serviço — a que o `docker compose` sobe e a que
- * `benchmark/patient-history/` sobe para medir — se ligariam à MESMA fila
- * durável e disputariam as mesmas mensagens. Uma delas levaria metade, e o
- * benchmark passaria a medir um sistema do qual ele não é o único cliente: o
- * `results.json` deixaria de regenerar idêntico, e de um jeito que só aparece
- * quando as duas rodam juntas.
+ * Duas cópias do sistema convivem na mesma máquina: a que o `docker compose`
+ * sobe, e a que a suíte e o `benchmark/patient-history/` sobem para exercitar e
+ * medir. A primeira versão disto prefixava só a FILA, e isso resolvia metade
+ * do problema — as duas instâncias deixavam de disputar as mesmas mensagens.
  *
- * Isto foi descoberto na Fase 1 com o artefato na mão, não previsto: a
- * primeira versão do benchmark trocou a ordem de dois eventos publicados
- * porque uma instância esquecida do Prontuário ainda consumia a fila.
+ * A outra metade só apareceu no `docker compose up`: o exchange continuava
+ * sendo o mesmo, então tudo o que a suíte PUBLICAVA chegava também à fila da
+ * instância do compose, que não tinha o que fazer com aquilo. A demonstração
+ * seguinte drenava um acúmulo de mensagens estranhas, reservava estoque por
+ * prescrições de teste que não existem no Prontuário dela, e deixava uma
+ * mensagem envenenada presa na fila.
  *
- * Vazio por padrão. O benchmark declara o seu, e a declaração é o que separa
- * as duas.
+ * Prefixar o exchange fecha isso: uma topologia prefixada é um sistema
+ * inteiro, isolado do outro, e nada atravessa. Vazio por padrão — o compose
+ * usa a topologia de verdade; a suíte e o benchmark declaram a sua.
  */
-export function queuePrefixOf(environment: BrokerEnvironment): string {
-  const prefix = environment['HOSPITAL_QUEUE_PREFIX'] ?? ''
+export function topologyPrefixOf(environment: BrokerEnvironment): string {
+  const prefix = environment['HOSPITAL_TOPOLOGY_PREFIX'] ?? ''
   if (!/^[A-Za-z0-9_.\-]*$/.test(prefix)) {
     throw new Error(
-      `HOSPITAL_QUEUE_PREFIX may only contain letters, digits, dot, dash and underscore, and ` +
+      `HOSPITAL_TOPOLOGY_PREFIX may only contain letters, digits, dot, dash and underscore, and ` +
         `"${prefix}" does not`,
     )
   }
@@ -125,12 +128,20 @@ export class BrokerSession {
   private constructor(
     private readonly model: amqp.ChannelModel,
     private readonly channel: amqp.ConfirmChannel,
+    /** O exchange desta sessão: o do contrato, com o prefixo de topologia. */
+    readonly exchange: string,
   ) {}
 
-  static async open(url: string): Promise<BrokerSession> {
+  /**
+   * `prefix` vazio é a topologia de verdade. Ele é um PARÂMETRO e não uma
+   * leitura de ambiente lá dentro: quem abre a sessão decide, e isso aparece
+   * na raiz de composição de cada serviço em vez de numa variável lida em
+   * algum lugar fundo.
+   */
+  static async open(url: string, prefix = ''): Promise<BrokerSession> {
     const model = await amqp.connect(url)
     const channel = await model.createConfirmChannel()
-    return new BrokerSession(model, channel)
+    return new BrokerSession(model, channel, `${prefix}${EXCHANGE}`)
   }
 
   /**
@@ -139,7 +150,7 @@ export class BrokerSession {
    * topologia e os publicadores passariam a publicar para lugar nenhum.
    */
   async declareExchange(): Promise<void> {
-    await this.channel.assertExchange(EXCHANGE, 'topic', { durable: true })
+    await this.channel.assertExchange(this.exchange, 'topic', { durable: true })
   }
 
   /**
@@ -159,7 +170,7 @@ export class BrokerSession {
     }
     await this.channel.assertQueue(binding.queue, { durable: true })
     for (const routingKey of binding.routingKeys) {
-      await this.channel.bindQueue(binding.queue, EXCHANGE, routingKeyOf(routingKey))
+      await this.channel.bindQueue(binding.queue, this.exchange, routingKeyOf(routingKey))
     }
   }
 
@@ -175,7 +186,7 @@ export class BrokerSession {
           payload: event.payload,
         }
         this.channel.publish(
-          EXCHANGE,
+          this.exchange,
           routingKeyOf(event.eventType),
           Buffer.from(JSON.stringify(envelope), 'utf8'),
           {

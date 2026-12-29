@@ -19,6 +19,7 @@ import {
   closeServer,
   createJsonServer,
   listen,
+  topologyPrefixOf,
   BrokerSession,
   MessagingPump,
   OutboxRelay,
@@ -72,7 +73,10 @@ export async function startPharmacy(
   const connection: { pool: Pool; database: Kysely<PharmacyDatabase> } =
     openPharmacyDatabase(environment)
 
-  const broker = await BrokerSession.open(brokerUrlFromEnvironment(environment))
+  const broker = await BrokerSession.open(
+    brokerUrlFromEnvironment(environment),
+    topologyPrefixOf(environment),
+  )
   await broker.declareExchange()
 
   const dependencies: FulfilmentDependencies = {
