@@ -1,0 +1,14 @@
+{
+  "name": "@hospital/messaging",
+  "version": "0.1.0",
+  "private": true,
+  "type": "commonjs",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "dependencies": {
+    "@hospital/contracts": "workspace:^",
+    "amqplib": "^2.4.5",
+    "pg": "^8.23.1"
+  }
+}
