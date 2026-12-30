@@ -1,5 +1,14 @@
 # Passo 3 — Estilo arquitetural
 
+> **REABERTO NA FASE 2.** As duas variantes de SAGA que este passo descreve
+> como decisão passaram a existir como código: orquestração num processo
+> próprio, com log de saga persistido, e coreografia em que nenhum componente
+> conhece a sequência — imposto por regra de dependência sobre o grafo de
+> imports, não por combinado. O que falta para fechar o passo é a COMPARAÇÃO
+> MEDIDA entre as duas, que é o que o `benchmark/saga-debuggability/` e o
+> ADR-002 trazem. Até lá, o texto abaixo continua sendo a decisão, e não o
+> relato do que foi construído.
+
 **Situação: pronto — reabre na Fase 2.** O que está decidido aqui é o estilo e o
 porquê. O que **não** está decidido é qual das duas formas de coordenação sai
 melhor na métrica que importa, porque isso é medição e a medição é da Fase 2.

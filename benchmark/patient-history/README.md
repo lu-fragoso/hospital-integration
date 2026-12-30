@@ -119,9 +119,11 @@ no histórico multiplica mais um termo. Quando o Laboratório chegar (Fase 3),
 este número vira três.
 
 E ele aparece até onde ninguém espera: **a faxina do banco de demonstração
-custa `2` <!-- hi:results[patient-history].fixture.resetConnectionsRequired -->
-conexões**, com dois roles, porque não existe conexão que alcance os dois
-schemas.
+custa `3` <!-- hi:results[patient-history].fixture.resetConnectionsRequired -->
+conexões**, uma por role, porque não existe conexão que alcance dois schemas.
+Eram duas na Fase 1; o número subiu porque a Fase 2 acrescentou o schema do
+mediador da saga — cada fronteira nova é mais uma conexão em tudo o que
+precisa atravessar o sistema inteiro.
 
 ---
 

@@ -1,5 +1,12 @@
 # Passo 7 — Persistência
 
+> **REABERTO NA FASE 2.** Nasceram o schema `saga`, com role próprio
+> (`saga_app`) e sem concessão cruzada, e a tabela `saga_log` nos TRÊS schemas
+> — escrita por quem executa o passo, que é o que faz o log da orquestração
+> caber numa conexão e o da coreografia exigir duas. O texto abaixo descreve a
+> persistência da Fase 1 e é reescrito junto com o ADR-002. Ele reabre de novo
+> na Fase 4, com o schema `readmodel`.
+
 **Situação: pronto — reabre na Fase 4.** O schema `readmodel` existe vazio
 desde a Fase 0 e só ganha tabelas quando o CQRS chegar; quando isso acontecer,
 este passo é reaberto.

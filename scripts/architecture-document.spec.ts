@@ -39,11 +39,24 @@ function rowFor(step: string): string | undefined {
 const READY_STEPS: Readonly<Record<string, string>> = {
   '1': '01-visualizacao-de-negocio.md',
   '2': '02-condutores-arquiteturais.md',
-  '3': '03-estilo-arquitetural.md',
   '4': '04-plataforma-tecnologica.md',
-  // Escritos na Fase 1, na fase que construiu aquilo que eles descrevem. Os
-  // dois reabrem na Fase 4, quando o modelo de leitura acrescentar um
-  // componente e tabelas ao schema `readmodel`.
+}
+
+/**
+ * Os passos REABERTOS, e o arquivo de cada um.
+ *
+ * Reaberto é diferente de não escrito: o arquivo existe, descreve um sistema
+ * que mudou debaixo dele, e vai ser reescrito na fase que o reabriu. A Fase 2
+ * reabriu três — o estilo arquitetural, porque as duas variantes de SAGA
+ * passaram a existir; a visualização lógica, porque um terceiro processo e um
+ * pacote novo entraram; e a persistência, porque o schema `saga` nasceu.
+ *
+ * O PINO É LITERAL E A DISTINÇÃO IMPORTA: um passo reaberto não pode ser
+ * marcado `Pronto` no índice, e é exatamente isso que o teste abaixo confere.
+ * Sem ele, "reaberto" seria uma palavra que alguém apaga.
+ */
+const REOPENED_STEPS: Readonly<Record<string, string>> = {
+  '3': '03-estilo-arquitetural.md',
   '5': '05-visualizacao-logica.md',
   '7': '07-persistencia.md',
 }
@@ -79,19 +92,40 @@ describe('the index and the files agree', () => {
     }
   })
 
+  it('has a file for every reopened step, and never calls it ready', () => {
+    for (const [step, file] of Object.entries(REOPENED_STEPS)) {
+      expect(existsSync(join(REPOSITORY_ROOT, DIRECTORY, file)), `step ${step}`).toBe(true)
+      const row = rowFor(step)
+      expect(row, `step ${step}`).toBeDefined()
+      expect(row, `step ${step}`).toContain('REABERTO')
+      // "Pronto" e "REABERTO" na mesma linha seria o índice dizendo as duas
+      // coisas ao mesmo tempo — e a que sobreviveria numa leitura rápida é a
+      // primeira.
+      expect(row, `step ${step}`).not.toContain('**Pronto')
+    }
+  })
+
   it('declares every file that exists, so nothing is written and forgotten', () => {
     const onDisk = readdirSync(join(REPOSITORY_ROOT, DIRECTORY))
       .filter((entry) => entry.endsWith('.md') && entry !== 'index.md')
       .sort()
-    expect(onDisk).toEqual(Object.values(READY_STEPS).sort())
+    expect(onDisk).toEqual(
+      [...Object.values(READY_STEPS), ...Object.values(REOPENED_STEPS)].sort(),
+    )
   })
 })
 
 describe('a step marked ready carries no pending marker', () => {
-  it('scans every ready step, and there are six of them', () => {
+  it('scans every written step, and six of them exist', () => {
     // O piso da varredura: sem ele, um filtro que parasse de casar deixaria
     // este bloco verde tendo lido zero arquivos.
-    expect(Object.keys(READY_STEPS)).toHaveLength(6)
+    //
+    // TRÊS PRONTOS E TRÊS REABERTOS. Eram seis prontos ao fim da Fase 1; a
+    // Fase 2 reabriu três, porque o sistema que eles descrevem mudou. A
+    // varredura de marcadores de pendência roda sobre OS SEIS, porque um passo
+    // reaberto continua sendo texto publicado.
+    expect(Object.keys(READY_STEPS)).toHaveLength(3)
+    expect(Object.keys(REOPENED_STEPS)).toHaveLength(3)
   })
 
   it('says which steps are ready in the index, by number', () => {
@@ -106,7 +140,7 @@ describe('a step marked ready carries no pending marker', () => {
   })
 
   it('finds no TODO, TBD, FIXME or "a escrever" in any of them', () => {
-    for (const [step, file] of Object.entries(READY_STEPS)) {
+    for (const [step, file] of Object.entries({ ...READY_STEPS, ...REOPENED_STEPS })) {
       const text = readFileSync(join(REPOSITORY_ROOT, DIRECTORY, file), 'utf8')
       for (const marker of PENDING_MARKERS) {
         expect(text, `step ${step} / ${marker.name}`).not.toMatch(marker.pattern)
