@@ -1,6 +1,6 @@
 // O ARTEFATO DA §7.3, conferido contra o que o código produz AGORA.
 //
-// Este arquivo MEDE DE NOVO — sobe os dois serviços, reinicia o banco, roda as
+// Este arquivo MEDE DE NOVO — sobe os três serviços, reinicia o banco, roda as
 // três fases — e compara o resultado com o `results.json` versionado. É a
 // diferença entre "o arquivo existe" e "o arquivo é o que o repositório
 // produz hoje".
@@ -76,9 +76,9 @@ describe('the torn read is forced, not raced', () => {
     // anterior nem o posterior.
     expect(torn.observed.statusReportedByTheEhr).toBe(torn.databaseBeforeTheWrite.status)
     expect(torn.observed.dispensationReportedByThePharmacy).toBe(
-      torn.databaseAfterTheWrite.dispensationId,
+      torn.databaseAfterTheWrite.linkedId,
     )
-    expect(torn.databaseBeforeTheWrite.dispensationId).toBeNull()
+    expect(torn.databaseBeforeTheWrite.linkedId).toBeNull()
     expect(torn.databaseAfterTheWrite.status).toBe('fulfilled')
   })
 
@@ -99,22 +99,23 @@ describe('the bytes are counted twice, independently', () => {
     for (const call of committed.strategies.fan_out.calls) {
       expect(call.responseBytes, call.target).toBe(call.declaredContentLength)
     }
-    expect(committed.strategies.fan_out.calls.length).toBe(2)
+    // TRÊS CHAMADAS DESDE A FASE 3, e o literal está aqui para que uma
+    // chamada que desaparecesse deixasse o laço verde sobre menos do que ele
+    // promete.
+    expect(committed.strategies.fan_out.calls.length).toBe(3)
   })
 
-  it('adds up to the published totals', () => {
-    const calls = committed.strategies.fan_out.calls
-    const ehr = calls.filter((call) => call.service === 'ehr')
-    const pharmacy = calls.filter((call) => call.service === 'pharmacy')
-    expect(committed.strategies.fan_out.responseBytes.ehr).toBe(
-      ehr.reduce((sum, call) => sum + call.responseBytes, 0),
-    )
-    expect(committed.strategies.fan_out.responseBytes.pharmacy).toBe(
-      pharmacy.reduce((sum, call) => sum + call.responseBytes, 0),
-    )
-    expect(committed.strategies.fan_out.responseBytes.total).toBe(
-      committed.strategies.fan_out.responseBytes.ehr +
-        committed.strategies.fan_out.responseBytes.pharmacy,
+  it('adds up to the published totals, one subtotal per service', () => {
+    const fanOut = committed.strategies.fan_out
+    for (const service of ['ehr', 'laboratory', 'pharmacy'] as const) {
+      expect(fanOut.responseBytes[service], service).toBe(
+        fanOut.calls
+          .filter((call) => call.service === service)
+          .reduce((sum, call) => sum + call.responseBytes, 0),
+      )
+    }
+    expect(fanOut.responseBytes.total).toBe(
+      fanOut.responseBytes.ehr + fanOut.responseBytes.laboratory + fanOut.responseBytes.pharmacy,
     )
   })
 
@@ -132,34 +133,78 @@ describe('the fan-out answers the same question the JOIN would have answered', (
     // O `sameDataGuard`, herdado do benchmark de idas e voltas do irmão. Sem
     // ele, uma estratégia poderia estar respondendo MENOS e ganhando por isso.
     expect(committed.strategies.fan_out.sameDataGuard.agrees).toBe(true)
-    expect(committed.strategies.fan_out.sameDataGuard.prescriptionIds).toEqual(
-      committed.deniedJoin.control.answer.map((entry) => entry.prescriptionId),
+    // A COMPARAÇÃO É SOBRE AS DUAS LISTAS, não só sobre as prescrições: desde
+    // a Fase 3 a pergunta inclui os exames, e um guarda que olhasse só metade
+    // deixaria a outra metade poder divergir em silêncio.
+    expect(committed.strategies.fan_out.sameDataGuard.entryIds).toEqual(
+      committed.deniedJoin.control.answer.map((entry) => entry.entryId),
     )
+    expect(committed.strategies.fan_out.sameDataGuard.entryIds.length).toBeGreaterThan(2)
   })
 
-  it('needs two sequential requests and can parallelise none of them', () => {
+  it('needs three requests in two waves, and two of them can share a wave', () => {
     const fanOut = committed.strategies.fan_out
-    expect(fanOut.requests).toBe(2)
-    expect(fanOut.sequentialRequests).toBe(fanOut.requests)
-    expect(fanOut.parallelisableRequests).toBe(0)
-    // E a razão viaja junto com o número.
-    expect(fanOut.whyNothingIsParallelisable).toMatch(/no notion of a patient/)
+    expect(fanOut.requests).toBe(3)
+    expect(fanOut.waves).toBe(2)
+    expect(fanOut.requestsOnTheLongestChain).toBe(2)
+    expect(fanOut.requestsThatCanShareAWave).toBe(2)
+    // E a razão viaja junto com o número, dos dois lados: por que uma pode
+    // sobrepor e por que a outra não pode.
+    expect(fanOut.whatOverlapsAndWhatCannot).toMatch(/does not wait for anybody/)
+    expect(fanOut.whatOverlapsAndWhatCannot).toMatch(/cannot start before the EHR answers/)
+  })
+
+  it('puts the two independent calls in wave 1 and the dependent one in wave 2', () => {
+    // O CAMPO `wave` NÃO É DECORAÇÃO: ele é o que o medidor EXECUTA. A rodada
+    // 1 sai com `Promise.allSettled`, de verdade. Sem esta asserção, `waves`
+    // poderia ser um número escrito à mão sobre um código sequencial.
+    expect(committed.strategies.fan_out.callsByWave).toEqual([
+      { wave: 1, services: ['ehr', 'laboratory'] },
+      { wave: 2, services: ['pharmacy'] },
+    ])
   })
 })
 
-describe('services that must be up, measured by bringing one down', () => {
-  it('counts one service per name, and the names are the two that exist', () => {
-    expect(committed.strategies.fan_out.serviceNames).toEqual(['ehr', 'pharmacy'])
+describe('services that must be up, measured by bringing each one down', () => {
+  it('counts one service per name, and the names are the three that exist', () => {
+    expect(committed.strategies.fan_out.serviceNames).toEqual(['ehr', 'laboratory', 'pharmacy'])
+    expect(committed.strategies.fan_out.servicesThatMustBeUp).toBe(3)
     expect(committed.strategies.fan_out.servicesThatMustBeUp).toBe(
       committed.strategies.fan_out.serviceNames.length,
     )
   })
 
-  it('completes with both up and fails with the pharmacy down', () => {
+  it('completes with everything up and fails once per service killed', () => {
     expect(committed.serviceOutage.withEveryServiceUp.completed).toBe(true)
-    expect(committed.serviceOutage.withThePharmacyDown.completed).toBe(false)
-    expect(committed.serviceOutage.withThePharmacyDown.failedAtService).toBe('pharmacy')
-    expect(committed.serviceOutage.withThePharmacyDown.errorCode).toBe('ECONNREFUSED')
+    expect(committed.serviceOutage.withEveryServiceUp.prescriptions).toBeGreaterThan(0)
+    expect(committed.serviceOutage.withEveryServiceUp.exams).toBeGreaterThan(0)
+    // UMA QUEDA POR SERVIÇO, da última rodada para a primeira. Morto o
+    // Laboratório, a rodada 1 já falha e a chamada à Farmácia nunca sairia —
+    // a ordem inversa é o que torna cada queda observável no seu serviço.
+    expect(committed.serviceOutage.outages.map((outage) => outage.killed)).toEqual([
+      'pharmacy',
+      'laboratory',
+      'ehr',
+    ])
+    for (const outage of committed.serviceOutage.outages) {
+      expect(outage.completed, outage.killed).toBe(false)
+      expect(outage.errorCode, outage.killed).toBe('ECONNREFUSED')
+    }
+  })
+
+  it('names the service that broke, and it is the one that was killed', () => {
+    // A asserção que faz o número significar alguma coisa: não basta que a
+    // composição tenha falhado três vezes — ela tem de ter falhado NO SERVIÇO
+    // QUE MORREU. Sem isto, três falhas no mesmo lugar contariam três.
+    for (const outage of committed.serviceOutage.outages) {
+      expect(outage.failedAtService, outage.killed).toBe(outage.killed)
+    }
+  })
+
+  it('derives the count from the outages instead of writing it', () => {
+    expect(committed.serviceOutage.servicesThatMustBeUp).toBe(
+      committed.serviceOutage.outages.filter((outage) => !outage.completed).length,
+    )
   })
 })
 

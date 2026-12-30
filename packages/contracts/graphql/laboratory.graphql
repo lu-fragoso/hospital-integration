@@ -1,0 +1,99 @@
+"""
+A VISAO COMPOSTA DE UM EXAME — o contrato GraphQL do Laboratorio.
+
+O SDL mora em `packages/contracts` e nao dentro do servico pela mesma razao
+que o `.proto` da Farmacia mora aqui: contrato e o que dois lados concordam,
+e um contrato guardado dentro de um dos lados e implementacao.
+
+ELE E LIDO DO DISCO NO BOOT, e nao embutido no codigo. A consequencia e um
+Dockerfile que PRECISA copiar este diretorio — a mesma licao que o `.proto`
+ja cobrou: a falha nao aparece no build, aparece no boot, e so dentro do
+container. `graphql.spec.ts` carrega o SDL por este caminho para que a falha
+apareca na suite tambem.
+
+ESCOPO: UM SERVICO. Nao ha federacao, nao ha gateway GraphQL, e nenhum tipo
+daqui atravessa a fronteira do Laboratorio. A §7.1 escolheu GraphQL para a
+VISAO COMPOSTA DE UM EXAME, que e um agregado de leitura de um servico so.
+
+POR QUE `String` E NAO `Float` NOS VALORES. `reference_low`, `reference_high`
+e `value` sao `numeric` no Postgres — decimal exato — e saem do driver como
+TEXTO de proposito (ver `packages/persistence/src/type-parsers.ts`).
+Converte-los para `Float` aqui trocaria exatidao decimal por binario no unico
+lugar do sistema em que o numero e um resultado clinico. O custo declarado: o
+cliente que quiser fazer conta precisa converter, e a comparacao com a faixa
+de referencia ja vem resolvida em `withinReferenceRange`.
+
+NAO HA MUTATION. Emitir um laudo e um COMANDO, e ele entra por REST
+(`POST /exams/:id/report`). Expor a mesma operacao por dois transportes e a
+quarta falha que este projeto ja cometeu — "superficie de API divergindo entre
+transportes" — e a forma de nao comete-la de novo e nao ter a segunda
+superficie.
+"""
+
+type Query {
+  """Um exame, ou `null` quando o identificador nao existe.
+
+  ATENCAO AO LER ESTE CAMPO: um `null` aqui volta com HTTP **200**. GraphQL
+  nao usa o status da resposta para dizer que nao achou, e um cliente que
+  verifique so o status publica um numero medido num caminho de erro. O
+  cliente deste repositorio (`graphqlQuery`) recusa `errors` nao vazio E
+  recusa `data` ausente, e ha teste construido para os dois casos.
+  """
+  exam(id: ID!): Exam
+
+  """Os exames de um paciente, em ordem de identificador."""
+  exams(patientId: ID!): [Exam!]!
+}
+
+enum ExamStatus {
+  collected
+  resulted
+}
+
+enum Specimen {
+  blood
+  urine
+}
+
+type Exam {
+  id: ID!
+  patientId: ID!
+  status: ExamStatus!
+  """Dia de calendario, `YYYY-MM-DD`. Nao e instante: o dia do pedido e o mesmo em Belem e em Brasilia."""
+  requestedOn: String!
+  """O painel pedido. Resolvido por DataLoader: uma chamada para a lista inteira, nao uma por exame."""
+  panel: Panel!
+  """O laudo, quando o exame ja foi resultado. `null` enquanto o exame esta `collected`."""
+  report: Report
+}
+
+type Panel {
+  code: ID!
+  name: String!
+  specimen: Specimen!
+  analytes: [Analyte!]!
+}
+
+type Analyte {
+  code: ID!
+  name: String!
+  unit: String!
+  referenceLow: String!
+  referenceHigh: String!
+}
+
+type Report {
+  id: ID!
+  conclusion: String!
+  """O CRM de quem assinou, como estava escrito no laudo."""
+  signedBy: String!
+  reportedOn: String!
+  measurements: [Measurement!]!
+}
+
+type Measurement {
+  analyte: Analyte!
+  value: String!
+  """Derivado, nunca gravado: `referenceLow <= value <= referenceHigh`, comparado como decimal."""
+  withinReferenceRange: Boolean!
+}

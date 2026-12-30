@@ -1,7 +1,7 @@
 # Hospital Integration Platform
 
 > Integração entre sistemas hospitalares autônomos, cada fluxo usando o estilo de API que ele realmente pede.
-> **Status: Fase 2 — a SAGA, nas duas variantes.** O EHR, a Farmácia e o **mediador** rodam como **processos separados**, com bases logicamente separadas. A prescrição é uma **SAGA de quatro passos e três compensações**, e as compensações **executam de verdade, contra broker e banco reais**: em **orquestração** (um mediador com log de saga persistido) e em **coreografia** (cada serviço reage a eventos, e nenhum componente conhece a sequência). Há **injeção de falha no limite de transporte**, **dead-letter queue** para a compensação que falha, e o **artefato do problema da §7.3** continua commitado três fases antes da solução. **A comparação entre as duas variantes ainda não foi medida**, e o **CQRS** continua planejado. Não há Laboratório, não há Gateway, não há autenticação e não há front-end. Ver [o que existe e o que não existe](#o-que-existe-neste-commit).
+> **Status: Fase 3 — o terceiro serviço e os quatro estilos de API.** O EHR, a Farmácia, o **Laboratório** e o **mediador** rodam como **processos separados**, com bases logicamente separadas. A prescrição é uma **SAGA de quatro passos e três compensações**, e as compensações **executam de verdade, contra broker e banco reais**, nas duas variantes. O Laboratório fala **três transportes**: REST na 4030, **GraphQL na 4032** para a visão composta de um exame — nascendo com DataLoader por causa do N+1 que o repositório irmão mediu — e **WebSocket na 4033** para "resultado pronto". O **artefato do problema da §7.3** continua commitado três fases antes da solução, e agora atravessa **três** serviços. **O Gateway, a autenticação, o RBAC, o TLS e a auditoria de leitura ainda não existem**, e o **CQRS** continua planejado. Não há front-end. Ver [o que existe e o que não existe](#o-que-existe-neste-commit).
 > **Dados sintéticos.** Nenhum dado real de paciente é usado, armazenado ou processado neste projeto.
 
 ## O que este repositório mostra hoje
@@ -10,7 +10,7 @@ A espinha narrativa começa por um **problema**, não por uma solução. O probl
 é o preço da autonomia de dados, e ele é executável.
 
 ```bash
-docker compose up -d --wait   # Postgres, RabbitMQ, EHR e Farmácia
+docker compose up -d --wait   # Postgres, RabbitMQ, EHR, Farmácia, Laboratório e o mediador
 yarn db:migrate               # uma conexão por migration, como o role que ela declara
 yarn evidence:denied-join     # o problema
 yarn benchmark:patient-history # o problema, medido e versionado
@@ -61,14 +61,14 @@ O CQRS, que é a solução, chega na Fase 4. Até lá o problema fica publicado
 
 ### E a SAGA, nas duas variantes
 
-`yarn demo:saga`, contra os cinco containers de pé. **Saída real**, colada de
+`yarn demo:saga`, contra os seis containers de pé. **Saída real**, colada de
 uma execução:
 
 ```
 1. ORCHESTRATION. One request. The mediator calls the EHR over REST and the pharmacy over
    gRPC, in order, and answers with the whole saga log — because it is the only component
    that knows the saga ended.
-  POST http://localhost:4030/sagas/prescriptions
+  POST http://localhost:4040/sagas/prescriptions
   201  sagaId=SAGA-O-00001  conclusion=fulfilled
     CreatePrescription         attempt 1  started
     CreatePrescription         attempt 1  completed
@@ -142,7 +142,7 @@ precisam ser derrubados de fora.
 
 ### E a mesma prescrição, passo a passo, pela coreografia
 
-`yarn demo:prescription`, contra os cinco containers de pé. É a MESMA saga
+`yarn demo:prescription`, contra os seis containers de pé. É a MESMA saga
 coreografada da seção acima, narrada passo a passo — quem publica o quê, quem
 consome o quê, e por que a resposta HTTP não espera a Farmácia. Saída real:
 
@@ -196,20 +196,121 @@ regenera byte a byte.
 
 | | |
 |---|---|
-| Requisições | `2` <!-- hi:results[patient-history].strategies.fan_out.requests --> |
-| Delas, paralelizáveis | `0` <!-- hi:results[patient-history].strategies.fan_out.parallelisableRequests --> |
-| Bytes de resposta | `791` <!-- hi:results[patient-history].strategies.fan_out.responseBytes.total --> |
-| Serviços que precisam estar de pé | `2` <!-- hi:results[patient-history].strategies.fan_out.servicesThatMustBeUp --> |
-| SQLSTATE do `JOIN` negado, gravado dentro do JSON | `42501` <!-- hi:results[patient-history].deniedJoin.sqlstate --> |
+| Requisições | `3` <!-- hi:results[patient-history].strategies.fan_out.requests --> |
+| Rodadas | `2` <!-- hi:results[patient-history].strategies.fan_out.waves --> |
+| Bytes de resposta | `1074` <!-- hi:results[patient-history].strategies.fan_out.responseBytes.total --> |
+| Serviços que precisam estar de pé | `3` <!-- hi:results[patient-history].strategies.fan_out.servicesThatMustBeUp --> |
+| SQLSTATE da consulta negada, gravado dentro do JSON | `42501` <!-- hi:results[patient-history].deniedJoin.sqlstate --> |
 
-Nenhuma das duas requisições é paralelizável, e essa é a descoberta: a Farmácia
-não tem o conceito de paciente, então a lista de prescrições só pode vir do
-Prontuário. A **leitura rasgada** está lá também, forçada por barreira explícita
-e não por corrida, com o controle que mostra que sem a escrita interleavada o
-resultado é consistente. E o número de serviços foi medido **derrubando um**.
+**A Fase 3 moveu todos esses números, e mudou a forma do problema.** Com dois
+serviços o fan-out era uma corrente: a Farmácia não tem o conceito de paciente,
+então a lista de prescrições só podia vir do Prontuário. O Laboratório **tem**
+o conceito de paciente — um exame é pedido *para* um paciente —, e por isso a
+chamada a ele não espera ninguém. Três requisições, duas rodadas: o terceiro
+serviço acrescentou uma chamada e **não** acrescentou profundidade. O que cresce
+com os serviços é o que machuca, e é o número de baixo.
+
+A **leitura rasgada** está lá também, forçada por barreira explícita e não por
+corrida, com o controle que mostra que sem a escrita interleavada o resultado é
+consistente. E o número de serviços foi medido **matando um processo de cada
+vez**, com o artefato registrando, em cada queda, **qual** serviço quebrou —
+três falhas no mesmo lugar também contariam três.
 
 O README daquele diretório diz, neste commit: *"este é o custo; nada neste
 repositório o resolve ainda"*.
+
+### O Laboratório, e os três transportes dele
+
+O terceiro serviço é onde os quatro estilos de API deixam de ser uma tabela e
+viram três portas. Ele responde **REST** na 4030 (a leitura rasa que o fan-out
+consome e os dois comandos), **GraphQL** na 4032 (a visão composta de um exame)
+e **WebSocket** na 4033 ("resultado pronto", empurrado).
+
+`yarn demo:laboratory`, contra os containers de pé. **Saída real**, colada de
+uma execução:
+
+```
+1. SUBSCRIBE on the WebSocket (4033), and wait for the acknowledgement BY EVENT.
+  subscribed to PAT-0001
+
+2. THE COMPOSED VIEW on GraphQL (4032): exam, panel, analytes, report and
+   measurements, in ONE round trip. REST would need five.
+{
+  "exam": {
+    "id": "EXM-00001",
+    "patientId": "PAT-0001",
+    "status": "resulted",
+    "requestedOn": "2026-01-03",
+    "panel": {
+      "code": "PNL-0001",
+      "name": "Painel Sintetico A",
+      "specimen": "blood",
+      "analytes": [
+        { "code": "ANA-0001", "name": "Analito Sintetico A1", "unit": "g/dL",
+          "referenceLow": "12.000", "referenceHigh": "16.000" },
+        { "code": "ANA-0002", "name": "Analito Sintetico A2", "unit": "10^3/uL",
+          "referenceLow": "4.000", "referenceHigh": "11.000" }
+      ]
+    },
+    "report": {
+      "id": "RPT-00001",
+      "conclusion": "Within the synthetic reference range",
+      "signedBy": "CRM/MG 100001",
+      "reportedOn": "2026-01-06",
+      "measurements": [
+        { "value": "13.500", "withinReferenceRange": true,
+          "analyte": { "code": "ANA-0001", "name": "Analito Sintetico A1", "unit": "g/dL" } },
+        { "value": "7.200", "withinReferenceRange": true,
+          "analyte": { "code": "ANA-0002", "name": "Analito Sintetico A2", "unit": "10^3/uL" } }
+      ]
+    }
+  }
+}
+
+3. THE 200 THAT IS NOT SUCCESS. The same query against an exam that does not
+   exist answers HTTP 200 with a null body — which is why the client of this
+   repository checks the body and not the status.
+  HTTP 200  {"data":{"exam":null}}
+
+4. A NEW EXAM and its REPORT, over REST (4030).
+  requested EXM-00004
+  reported  RPT-00002, written to 1 socket(s)
+
+5. THE PUSH, received on the WebSocket. Waited for BY EVENT.
+  {"type":"exam.result.ready","examId":"EXM-00004","patientId":"PAT-0001",
+   "panelCode":"PNL-0002","reportId":"RPT-00002","status":"resulted"}
+```
+
+Três coisas nessa saída não são enfeite:
+
+**O passo 3 é a armadilha, exercitada.** GraphQL não usa o código de status para
+dizer que deu errado: um identificador inexistente, um resolver que lança e um
+campo nulo onde o esquema diz `!` voltam todos **HTTP 200**. O repositório irmão
+publicou um número medido num caminho de erro por causa disso. O cliente daqui
+(`graphqlQuery`) recusa pelo **corpo** — `errors` não vazio ou `data` ausente —,
+e há falha construída para os dois casos, inclusive um endpoint apontado para um
+Postgres que não existe, que responde 200 com `errors`.
+
+**O passo 5 é esperado por evento, nunca por `sleep`.** As mensagens do socket
+são enfileiradas desde a conexão, de modo que nem a ordem entre "o laudo saiu" e
+"alguém pediu a próxima mensagem" importa. O único prazo que existe é um cão de
+guarda: ele nunca produz sucesso, só uma falha com nome.
+
+**O serviço nasce com DataLoader.** Não por cautela: o irmão mediu
+`51` <!-- hi:decisions[transport.exam-composed-view.graphql].caveats.nPlusOne.value -->
+chamadas de repositório para listar 50 exames sem loader, contra 2 com um loader
+por requisição. Aqui a prova é local e é sobre o custo não crescer: a mesma
+consulta sobre 2, 5 e 10 exames custa **o mesmo número** de idas ao banco com os
+loaders ligados, e **três a mais por exame** com eles desligados — mesmo
+esquema, mesmos resolvers, mesmo banco, só o lote e a memória por requisição
+desligados.
+
+> **"Resultado pronto" não atravessa o broker, e isso é decisão declarada.** O
+> assinante dele é um **cliente**, não um serviço: a §7.1 escolheu WebSocket
+> exatamente porque o Laboratório empurra para quem está olhando a tela. O custo
+> está escrito no código: a entrega é **por processo**, e um laudo emitido numa
+> réplica não alcançaria um cliente conectado a outra. O gatilho para pôr o
+> broker no meio é a segunda réplica, e escala está fora de escopo pela §7.10.
 
 ## O problema
 
@@ -286,7 +387,7 @@ na linha dele — há um guarda que a recusa, em `docs/traceability.json`, campo
 | Caminho feliz ponta a ponta, com os serviços em **processos separados** | **Construído** |
 | **`benchmark/patient-history/`** — o custo da autonomia de dados, medido e versionado | **Construído** |
 | Documento de arquitetura, passos 1 a 4, 5 e 7 | **Construído** |
-| `docker compose up --build` com cinco containers | **Construído** |
+| `docker compose up --build` com seis containers | **Construído** |
 | **Os quatro passos e as três compensações como unidades nomeadas**, reusadas pelas duas variantes | **Construído** |
 | **Orquestração** — mediador em processo próprio, com log de saga persistido no schema `saga` | **Construído** |
 | **Coreografia** — cada serviço reage a eventos; **nenhum componente conhece a sequência**, imposto por regra de dependência | **Construído** |
@@ -297,8 +398,13 @@ na linha dele — há um guarda que a recusa, em `docs/traceability.json`, campo
 | **Idempotência por reentrega, independência de ordem e concorrência pela última unidade** | **Construído** |
 | **`benchmark/saga-debuggability/`** — a comparação da §7.2 como número | **Construído** |
 | **ADR-002 — orquestração ou coreografia**, com os números ancorados | **Construído** |
+| **Laboratório** — exames e laudos, schema `laboratory` como `laboratory_app` | **Construído** |
+| **GraphQL na 4032** — a visão composta de um exame, esquema-primeiro, SDL lido do disco no boot | **Construído** |
+| **DataLoader por requisição**, com o N+1 provado ligando e desligando o lote sobre a mesma consulta | **Construído** |
+| **WebSocket na 4033** — "resultado pronto", empurrado a quem assinou, esperado por evento nos testes | **Construído** |
+| **A terceira coluna do `benchmark/patient-history/`** — o fan-out atravessando três serviços | **Construído** |
 | **CQRS e modelo de leitura** | **Planejado — Fase 4** |
-| Laboratório, Gateway | Ainda não implementado |
+| Gateway, e a 4031 (gRPC do Laboratório) | Ainda não implementado |
 | Autenticação, RBAC, TLS, auditoria de leitura | Ainda não implementado |
 | Micro frontends | Ainda não implementado |
 | Medição de latência própria | Ainda não implementado |
@@ -476,7 +582,7 @@ aparecer no diff.
 
 ```bash
 yarn install --immutable
-docker compose up -d --build --wait   # cinco containers, as imagens por digest
+docker compose up -d --build --wait   # seis containers, as imagens por digest
 yarn db:migrate                       # idempotente; roda de novo sem reaplicar nada
 yarn test                             # inclui os testes contra o banco e o broker de verdade
 yarn build                            # tsc --noEmit sobre todos os workspaces
@@ -491,14 +597,18 @@ falha.
 
 ```
 $ docker compose ps --format "table {{.Service}}	{{.Status}}	{{.Ports}}"
-SERVICE    STATUS                    PORTS
-ehr        Up 6 seconds (healthy)
-pharmacy   Up 6 seconds (healthy)
-postgres   Up 36 seconds (healthy)   0.0.0.0:45432->5432/tcp
-rabbitmq   Up 35 seconds (healthy)   0.0.0.0:45672->5672/tcp
+SERVICE        STATUS                    PORTS
+ehr            Up 6 seconds (healthy)
+laboratory     Up 6 seconds (healthy)
+orchestrator   Up 5 seconds (healthy)
+pharmacy       Up 6 seconds (healthy)
+postgres       Up 36 seconds (healthy)   0.0.0.0:45432->5432/tcp
+rabbitmq       Up 35 seconds (healthy)   0.0.0.0:45672->5672/tcp
 
 $ curl -s --max-time 5 http://localhost:4010/health
 curl exit=7                       # Failed to connect to host
+$ curl -s --max-time 5 http://localhost:4032/graphql
+curl exit=7                       # nem o GraphQL do Laboratório
 
 $ docker compose exec -T ehr node -e "fetch('http://ehr:4010/health').then(r=>r.text()).then(console.log)"
 {"service":"ehr","status":"up"}   # de DENTRO da rede, ele responde
@@ -512,6 +622,7 @@ injetor de falha**.
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build --wait
 yarn demo:saga            # as duas variantes, e a compensação
 yarn demo:prescription    # a mesma saga coreografada, narrada passo a passo
+yarn demo:laboratory      # a visão composta em GraphQL e o empurrão no WebSocket
 ```
 
 Ela é uma sobreposição e não um perfil porque um perfil do Compose seleciona
@@ -528,8 +639,8 @@ compensação diferir em **uma** variável de ambiente e em mais nada.
 
 > **`yarn benchmark:patient-history` REINICIA O BANCO.** Cada fase da medição
 > devolve o Postgres ao estado em que as migrations o deixaram, sequências
-> incluídas, e esvazia as filas dos dois serviços — é o que torna duas execuções
-> idênticas. Ele sobe a sua própria cópia dos dois serviços, em portas próprias,
+> incluídas, e esvazia as filas da saga — é o que torna duas execuções
+> idênticas. Ele sobe a sua própria cópia dos três serviços, em portas próprias,
 > e usa um prefixo de topologia próprio para não disputar mensagens com a
 > instância do compose. **A suíte de saga faz o mesmo**, com um terceiro
 > conjunto de portas e um terceiro prefixo, e sobe também o mediador.
@@ -567,7 +678,7 @@ pequeno e fechado. Cada marco abaixo é **entregável sozinho**.
 |---|---|---|
 | **1 · Fundação** | Monorepo, persistência com roles imposta, contratos do núcleo, documento passos 1–4, CI | **Entregue — tag `m1`** |
 | **2 · Núcleo transacional · MVP** | EHR + Farmácia + SAGA nas duas variantes, a matriz de compensação, a DLQ e a medição de depurabilidade | **Entregue — tag `m2`** |
-| **3 · Integração** | Laboratório + os 4 estilos aplicados + Gateway com autenticação | Não iniciado |
+| **3 · Integração** | Laboratório + os 4 estilos aplicados + Gateway com autenticação | **Em andamento — o Laboratório e os transportes dele estão entregues; Gateway e segurança, não** |
 | **4 · Leitura e apresentação** | CQRS + micro frontends + trilha de auditoria de leitura | Não iniciado |
 | **5 · Documento completo** | Passos 11–13 e fechamento | Não iniciado |
 
@@ -590,7 +701,13 @@ pequeno e fechado. Cada marco abaixo é **entregável sozinho**.
 - [x] **M2** — A matriz de dez cenários de compensação, com as três asserções em cada um
 - [x] **M2** — Idempotência por reentrega explícita, independência de ordem e concorrência pela última unidade
 - [x] **M2** — `benchmark/saga-debuggability/` e o ADR-002 com os números ancorados
-- [ ] **M3** — Laboratório, os 4 estilos aplicados, Gateway com OAuth 2.0 / JWT
+- [x] **M3** — Laboratório com exames e laudos, schema e role próprios
+- [x] **M3** — GraphQL na 4032 para a visão composta, nascendo com DataLoader por requisição
+- [x] **M3** — WebSocket na 4033 para "resultado pronto", esperado por evento e nunca por `sleep`
+- [x] **M3** — A terceira coluna do `benchmark/patient-history/`, com o fan-out atravessando três serviços
+- [ ] **M3** — Gateway com OAuth 2.0 / JWT, RBAC por recurso, TLS, auditoria de leitura e circuit breaker
+- [ ] **M3** — Matriz de conformidade entre REST, gRPC, GraphQL e WebSocket
+- [ ] **M3** — ADR-003 (lógico × físico) e ADR-004 (Yarn 4 + `node-modules`)
 - [ ] **M4** — CQRS, RBAC por recurso, trilha de auditoria de leitura, micro frontends
 - [ ] **M5** — Documento de arquitetura passos 11 a 13
 
@@ -602,7 +719,7 @@ antes da fase que o resolveria.
 
 | Item | Estado hoje |
 |---|---|
-| **Autenticação e autorização** | **Em aberto.** Foi adiada do `api-styles-lab` **e** do `micro-frontends-4-ways` para cá, e aqui ela é da Fase 3. Enquanto esta fase não existir, **autenticação não existe em lugar nenhum do portfólio** |
+| **Autenticação e autorização** | **Em aberto.** Foi adiada do `api-styles-lab` **e** do `micro-frontends-4-ways` para cá, e aqui ela é da Fase 3 — a metade dela que ainda não foi feita. O Laboratório e os quatro estilos de API já existem; o Gateway, a validação de token, o RBAC por recurso, o TLS e a auditoria de leitura, não. Enquanto essa metade não existir, **autenticação não existe em lugar nenhum do portfólio**, e as portas internas continuam abertas a quem alcançar a rede do compose |
 | **Estado compartilhado entre micro frontends** | **Em aberto.** É o item que a §5.7 do lab irmão adiou para cá; chega na Fase 5 |
 | Latência medida neste repositório | <!-- traceability:measurement.latency --> Em aberto, e **ainda não medido**: é o único caminho para a palavra "latência" entrar numa justificativa daqui, e o artefato que a sustentaria seria `benchmark/latency/results.json`, amostrado e declaradamente fora do guarda de `git diff` |
 | **DLQ para mensagem envenenada** | **Construída na Fase 2.** As filas dos dois serviços são declaradas com `x-dead-letter-exchange`, e uma compensação que esgota as tentativas pinadas é recusada sem requeue — o BROKER a roteia para a DLQ. O que continua em aberto é o outro lado: **nada consome a DLQ**, e tirar uma mensagem de lá é trabalho humano |
@@ -623,14 +740,25 @@ Não é um EHR de verdade. Sem Kubernetes — `docker compose` basta, e k8s seri
 
 ## Stack
 
-TypeScript 7 · PostgreSQL 17.12 · RabbitMQ 4.4.2 · Kysely · gRPC (`@grpc/grpc-js`) · `amqplib` · Yarn 4 Workspaces · Vitest · Docker Compose — e, a partir das próximas fases, GraphQL · WebSocket · Keycloak · React · Vue.
+TypeScript 7 · PostgreSQL 17.12 · RabbitMQ 4.4.2 · Kysely · gRPC (`@grpc/grpc-js`) · `amqplib` · GraphQL (`@apollo/server` 5 + `graphql` 16, esquema-primeiro, com `dataloader`) · WebSocket (`ws`) · Yarn 4 Workspaces · Vitest · Docker Compose — e, a partir das próximas fases, Keycloak · React · Vue.
 
 **Sobre o NestJS, e esta é uma correção em relação ao que este README dizia
 antes.** Ele estava listado na stack desde antes do primeiro commit de código e
 **não é usado**. A borda HTTP é `node:http`, e a decisão está escrita por
-extenso no [passo 5](docs/arquitetura/05-visualizacao-logica.md): são seis rotas
-somadas entre os dois serviços, o repositório roda TypeScript 7 sem passo de
+extenso no [passo 5](docs/arquitetura/05-visualizacao-logica.md): são onze rotas
+somadas entre os três serviços, o repositório roda TypeScript 7 sem passo de
 build (e a regra do projeto é resolver sem o pacote, nunca rebaixar o
 TypeScript), e o benchmark da §7.3 conta bytes de resposta. O custo — roteamento
-e tratamento de erro escritos à mão — está declarado, e a revisão natural é a
-Fase 3, quando o gateway trouxer autenticação, RBAC e circuit breaker.
+e tratamento de erro escritos à mão — está declarado, e a revisão natural é o
+**Gateway**, que ainda não existe: é lá que autenticação, RBAC, auditoria e
+circuit breaker dão conteúdo ao argumento do framework.
+
+**O Laboratório manteve a mesma borda, e isso tem uma consequência que vale
+registrar.** O plano desta fase traz uma lição do lab irmão: num contêiner
+NestJS, **um gateway de WebSocket só é descoberto se registrado pela classe** —
+`useFactory` faz o metatype do provider ser a função fábrica, nenhum handler é
+montado e o `upgrade` responde 404, sem erro no boot. **A exceção não se aplica
+aqui**, porque não há contêiner de DI: toda dependência é construída e passada à
+mão na raiz de composição do serviço. Isso está comentado em
+`apps/laboratory/src/websocket-server.ts` junto com o gatilho para ela voltar a
+valer — o dia em que o Gateway nascer sobre NestJS e expuser WebSocket.

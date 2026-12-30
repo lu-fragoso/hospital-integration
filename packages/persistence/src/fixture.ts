@@ -7,18 +7,19 @@
 // implementações dela seriam dois estados iniciais.
 //
 // ───────────────────────────────────────────────────────────────────────────
-// SÃO TRÊS CONEXÕES, COM TRÊS ROLES, E ISSO É PARTE DA EVIDÊNCIA DA §7.3.
+// SÃO QUATRO CONEXÕES, COM QUATRO ROLES, E ISSO É PARTE DA EVIDÊNCIA DA §7.3.
 //
-// Não existe conexão que limpe os três schemas: `ehr_app` não alcança
-// `pharmacy`, `pharmacy_app` não alcança `ehr`, e `saga_app` — o role do
-// mediador, que a Fase 2 trouxe — não alcança nenhum dos dois. Até a FAXINA do
-// banco de demonstração custa uma conexão por schema, e o benchmark grava esse
-// número no `results.json` por isso.
+// Não existe conexão que limpe os quatro schemas: `ehr_app` não alcança
+// `pharmacy`, `pharmacy_app` não alcança `ehr`, `saga_app` — o role do
+// mediador, que a Fase 2 trouxe — não alcança nenhum dos dois, e
+// `laboratory_app` — o terceiro serviço, que a Fase 3 trouxe — não alcança
+// nenhum dos três. Até a FAXINA do banco de demonstração custa uma conexão por
+// schema, e o benchmark grava esse número no `results.json` por isso.
 //
-// Eram DUAS na Fase 1. O número subiu porque o sistema ganhou um schema, não
-// porque a faxina ficou mais cara — e é exatamente esse o custo que a §7.3
-// manda publicar: cada fronteira nova é mais uma conexão em tudo o que precisa
-// atravessar o sistema inteiro.
+// Eram DUAS na Fase 1 e TRÊS na Fase 2. O número sobe porque o sistema ganha
+// schema, não porque a faxina ficou mais cara — e é exatamente esse o custo
+// que a §7.3 manda publicar: cada fronteira nova é mais uma conexão em tudo o
+// que precisa atravessar o sistema inteiro.
 //
 // ───────────────────────────────────────────────────────────────────────────
 // O QUE ELE APAGA E O QUE ELE NÃO APAGA.
@@ -55,8 +56,28 @@ export const SEEDED_STOCK = [
   { medicationId: 'MED-00004', quantity: 30 },
 ] as const
 
+/**
+ * Os exames que a migration 013 grava, com o estado em que ela os deixa.
+ *
+ * `EXM-00002` nasce `collected` de propósito: ele é o exame SEM laudo, e é
+ * contra ele que o caminho "resultado pronto" roda. Um seed em que tudo já
+ * está pronto não deixa nada para ficar pronto.
+ *
+ * Como `SEEDED_STOCK`, a lista é conferida contra o TEXTO da migration por
+ * `fixture.spec.ts`: editar um lado sem o outro deixa o guarda vermelho em vez
+ * de fazer a faxina restaurar um estado que nunca existiu.
+ */
+export const SEEDED_EXAMS = [
+  { examId: 'EXM-00001', status: 'resulted' },
+  { examId: 'EXM-00002', status: 'collected' },
+  { examId: 'EXM-00003', status: 'collected' },
+] as const
+
+/** Os laudos que a migration 013 grava. Um só, o do `EXM-00001`. */
+export const SEEDED_REPORTS = ['RPT-00001'] as const
+
 export interface ResetReport {
-  /** Quantas conexões foram precisas. É três, e o motivo está no topo deste arquivo. */
+  /** Quantas conexões foram precisas. É quatro, e o motivo está no topo deste arquivo. */
   readonly connections: number
   readonly roles: readonly string[]
 }
@@ -162,5 +183,46 @@ export async function resetToSeed(environment: Environment): Promise<ResetReport
     await saga.end()
   }
 
-  return { connections: 3, roles: ['ehr_app', 'pharmacy_app', 'saga_app'] }
+  // O TERCEIRO SERVIÇO. Ele não participa da saga e não tem outbox nem inbox
+  // — ver `apps/laboratory/src/service.ts` para por quê —, mas tem agregado
+  // próprio e sequência própria, e por isso precisa voltar ao seed como os
+  // outros. E precisa da SUA conexão: nenhum dos três roles acima alcança o
+  // schema `laboratory`.
+  const laboratory = await connectAs('laboratory_app', environment)
+  try {
+    await laboratory.query('BEGIN')
+    await laboratory.query(
+      `DELETE FROM laboratory.measurements WHERE report_id NOT IN (${quoted([...SEEDED_REPORTS])})`,
+    )
+    await laboratory.query(
+      `DELETE FROM laboratory.reports WHERE id NOT IN (${quoted([...SEEDED_REPORTS])})`,
+    )
+    await laboratory.query(
+      `DELETE FROM laboratory.exams WHERE id NOT IN (${quoted(SEEDED_EXAMS.map((exam) => exam.examId))})`,
+    )
+    // Os três do seed voltam ao estado em que a migration 013 os deixou. É o
+    // que desfaz um "resultado pronto" emitido durante uma demonstração: o
+    // exame volta a `collected` e o laudo dele deixa de existir.
+    for (const exam of SEEDED_EXAMS) {
+      await laboratory.query('UPDATE laboratory.exams SET status = $2 WHERE id = $1', [
+        exam.examId,
+        exam.status,
+      ])
+    }
+    await laboratory.query(
+      `SELECT setval('laboratory.exam_number',   (SELECT count(*) FROM laboratory.exams)),
+              setval('laboratory.report_number', (SELECT count(*) FROM laboratory.reports))`,
+    )
+    await laboratory.query('COMMIT')
+  } catch (error) {
+    await laboratory.query('ROLLBACK').catch(() => undefined)
+    throw error
+  } finally {
+    await laboratory.end()
+  }
+
+  return {
+    connections: 4,
+    roles: ['ehr_app', 'pharmacy_app', 'saga_app', 'laboratory_app'],
+  }
 }
