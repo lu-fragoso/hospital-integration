@@ -15,12 +15,13 @@
   "question": "the complete history of a patient: every prescription, and for each one whether the pharmacy dispensed it",
   "fixture": {
     "patientId": "PAT-0001",
-    "resetConnectionsRequired": 2,
+    "resetConnectionsRequired": 3,
     "resetRoles": [
       "ehr_app",
-      "pharmacy_app"
+      "pharmacy_app",
+      "saga_app"
     ],
-    "whyTwoConnections": "no single role may touch both schemas, so even cleaning the demonstration database costs two connections",
+    "whyOneConnectionPerSchema": "no role may touch a schema that is not its own, so even cleaning the demonstration database costs one connection per schema",
     "issuedPrescription": "PRE-00003",
     "forwardPath": {
       "drives": 3,
@@ -32,6 +33,7 @@
       ],
       "handled": [
         "EVT-EHR-00001",
+        "EVT-PHA-00001",
         "EVT-PHA-00002"
       ]
     }

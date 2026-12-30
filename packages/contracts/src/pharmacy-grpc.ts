@@ -74,3 +74,38 @@ export interface ConfirmDispensationResponseWire {
   readonly dispensation_id: string
   readonly already_applied: boolean
 }
+
+export interface ReleaseReservationRequestWire {
+  readonly saga_id: string
+  readonly reservation_id: string
+}
+
+export interface ReleaseReservationResponseWire {
+  readonly reservation_id: string
+  readonly already_applied: boolean
+}
+
+export interface CancelDispensationRequestWire {
+  readonly saga_id: string
+  readonly dispensation_id: string
+}
+
+export interface CancelDispensationResponseWire {
+  readonly dispensation_id: string
+  readonly already_applied: boolean
+}
+
+/**
+ * CADA RPC desta Farmácia É UM PASSO DA SAGA, e o nome é o mesmo dos dois
+ * lados. A lista é literal porque ela é o contrato entre o `.proto` e o
+ * injetor de falha do limite de transporte — derivá-la do `PackageDefinition`
+ * faria o injetor aceitar qualquer método novo sem ninguém decidir nada.
+ */
+export const PHARMACY_RPC_NAMES = [
+  'ReserveStock',
+  'ConfirmDispensation',
+  'ReleaseReservation',
+  'CancelDispensation',
+] as const
+
+export type PharmacyRpcName = (typeof PHARMACY_RPC_NAMES)[number]

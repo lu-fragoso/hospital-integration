@@ -182,6 +182,53 @@ services:
       retries: 20
       start_period: 10s
 
+  # ─────────────────────────────────────────────────────────────────────────
+  # O MEDIADOR. Ele não é um serviço de negócio: não tem domínio, não tem
+  # recurso e não responde consulta. Ele é o processo que CONHECE A SEQUÊNCIA,
+  # e é por isso que ele é um processo — se a orquestração morasse dentro de um
+  # dos dois serviços, aquele serviço seria o orquestrador por acidente de
+  # localização e a comparação da §7.2 ficaria viciada.
+  #
+  # Ele conecta ao Postgres como `saga_app`, dono do schema `saga`, que não
+  # alcança `ehr` nem `pharmacy`. Toda conversa dele com os serviços atravessa
+  # REST e gRPC.
+  orchestrator:
+    build:
+      context: .
+      args:
+        SERVICE_ENTRY: apps/orchestrator/src/main.ts
+    env_file:
+      - ./env/credentials.env
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: '5432'
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: '5672'
+      ORCHESTRATOR_HTTP_PORT: '4030'
+      EHR_HTTP_HOST: ehr
+      EHR_HTTP_PORT: '4010'
+      PHARMACY_GRPC_HOST: pharmacy
+      PHARMACY_GRPC_PORT: '4021'
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      ehr:
+        condition: service_healthy
+      pharmacy:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:4030/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
 volumes:
   postgres-data:
   rabbitmq-data:

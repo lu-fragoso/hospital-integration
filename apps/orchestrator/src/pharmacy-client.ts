@@ -1,10 +1,20 @@
-// O CLIENTE gRPC DO PRONTUÁRIO PARA A FARMÁCIA.
+// O CLIENTE gRPC DO MEDIADOR PARA A FARMÁCIA.
+//
+// ELE MUDOU DE DONO NA FASE 2. Na Fase 1 este arquivo vivia em `apps/ehr`: o
+// Prontuário abria o canal na subida e emitia os dois comandos da Farmácia em
+// sequência, o que significa que a ordem da saga morava dentro dele. Agora
+// quem chama a Farmácia é o MEDIADOR, e o Prontuário não sabe que ela existe.
+// Mover o arquivo é o diff que mostra isso.
 //
 // Ele carrega o MESMO `.proto`, com as MESMAS opções, pelo mesmo módulo que o
 // servidor usa (`@hospital/contracts`). É o ponto do plano sobre o monorepo:
 // mudar um campo do contrato e os dois lados no mesmo commit, com o
 // `tsc --noEmit` da raiz cruzando os dois numa execução só. Um consumidor
 // esquecido quebra o build.
+//
+// AS QUATRO OPERAÇÕES são os quatro passos que a Farmácia executa: dois para a
+// frente e duas compensações. O cliente não distingue umas das outras, e não
+// deve: para ele são quatro comandos.
 //
 // O ÚNICO CAST DESTE ARQUIVO está em `asPharmacyClient`, e ele é declarado:
 // `makeClientConstructor` devolve um construtor cujos métodos são montados em
@@ -18,8 +28,12 @@ import * as grpc from '@grpc/grpc-js'
 import {
   loadPharmacyPackageDefinition,
   PHARMACY_SERVICE_NAME,
+  type CancelDispensationRequestWire,
+  type CancelDispensationResponseWire,
   type ConfirmDispensationRequestWire,
   type ConfirmDispensationResponseWire,
+  type ReleaseReservationRequestWire,
+  type ReleaseReservationResponseWire,
   type ReserveStockRequestWire,
   type ReserveStockResponseWire,
 } from '@hospital/contracts'
@@ -32,6 +46,8 @@ type UnaryCall<Request, Response> = (
 interface RawPharmacyClient extends grpc.Client {
   ReserveStock: UnaryCall<ReserveStockRequestWire, ReserveStockResponseWire>
   ConfirmDispensation: UnaryCall<ConfirmDispensationRequestWire, ConfirmDispensationResponseWire>
+  ReleaseReservation: UnaryCall<ReleaseReservationRequestWire, ReleaseReservationResponseWire>
+  CancelDispensation: UnaryCall<CancelDispensationRequestWire, CancelDispensationResponseWire>
 }
 
 /** O erro de um comando recusado, com o CÓDIGO e não só a mensagem. */
@@ -66,6 +82,14 @@ export interface PharmacyCommandClient {
   confirmDispensation(request: {
     readonly sagaId: string
     readonly reservationId: string
+  }): Promise<{ readonly dispensationId: string; readonly alreadyApplied: boolean }>
+  releaseReservation(request: {
+    readonly sagaId: string
+    readonly reservationId: string
+  }): Promise<{ readonly reservationId: string; readonly alreadyApplied: boolean }>
+  cancelDispensation(request: {
+    readonly sagaId: string
+    readonly dispensationId: string
   }): Promise<{ readonly dispensationId: string; readonly alreadyApplied: boolean }>
   close(): void
 }
@@ -126,6 +150,26 @@ export function createPharmacyClient(address: string): PharmacyCommandClient {
       const response = await call('ConfirmDispensation', client.ConfirmDispensation, {
         saga_id: request.sagaId,
         reservation_id: request.reservationId,
+      })
+      return {
+        dispensationId: response.dispensation_id,
+        alreadyApplied: response.already_applied,
+      }
+    },
+    releaseReservation: async (request) => {
+      const response = await call('ReleaseReservation', client.ReleaseReservation, {
+        saga_id: request.sagaId,
+        reservation_id: request.reservationId,
+      })
+      return {
+        reservationId: response.reservation_id,
+        alreadyApplied: response.already_applied,
+      }
+    },
+    cancelDispensation: async (request) => {
+      const response = await call('CancelDispensation', client.CancelDispensation, {
+        saga_id: request.sagaId,
+        dispensation_id: request.dispensationId,
       })
       return {
         dispensationId: response.dispensation_id,

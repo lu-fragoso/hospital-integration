@@ -30,6 +30,7 @@ import {
 } from '@hospital/domain'
 import { parsePrescriptionCreated, type PrescriptionLineContract } from '@hospital/contracts'
 import { appendToOutbox, isoUtc, type Clock, type IdFactory } from '@hospital/messaging'
+import { recordSagaStep, variantOf } from '@hospital/saga'
 import type { EhrDatabase } from './database.ts'
 import { loadPrescribingContext } from './prescribing-context.ts'
 
@@ -54,6 +55,17 @@ export interface IssuePrescriptionCommand {
   /** `YYYY-MM-DD`. Vem do pedido, nunca do relógio: é fato clínico, não carimbo. */
   readonly issuedOn: string
   readonly lines: readonly PrescriptionLineRequest[]
+  /**
+   * O IDENTIFICADOR DA SAGA, QUANDO QUEM A CONDUZ É O MEDIADOR.
+   *
+   * Ausente, o Prontuário aloca `SAGA-00003` da sequência dele e a saga é
+   * coreografada. Presente, ele é `SAGA-O-00001`, veio do mediador, e a saga é
+   * orquestrada. O prefixo nomeia o ALOCADOR — como `EVT-EHR-` e `EVT-PHA-` já
+   * fazem —, e é dele que `variantOf` lê a variante. Dois alocadores com o
+   * mesmo prefixo colidiriam em `prescriptions_saga_id_unique`, no meio de uma
+   * demonstração.
+   */
+  readonly sagaId?: string
 }
 
 export interface IssuedPrescription {
@@ -62,6 +74,21 @@ export interface IssuedPrescription {
   readonly status: 'pending'
   readonly eventId: string
 }
+
+/**
+ * O EVENTO É PUBLICADO NAS DUAS VARIANTES, e isso é decisão.
+ *
+ * `prescription.created` é um FATO: a receita existe. A Farmácia reage a ele
+ * quando a saga é coreografada e o IGNORA quando ela é orquestrada — o
+ * consumidor lê a variante do prefixo do identificador e confirma a mensagem
+ * sem fazer nada, porque ali quem conduz é o mediador.
+ *
+ * A alternativa seria o Prontuário deixar de publicar quando o mediador o
+ * chama. Ela foi recusada: o serviço passaria a saber qual variante está
+ * rodando, e a diferença entre as duas deixaria de ser "quem decide a ordem"
+ * para virar "o que cada serviço faz". Como está, os dois publicam os mesmos
+ * fatos sempre, e o que muda é só quem reage.
+ */
 
 export interface IssueDependencies {
   readonly database: Kysely<EhrDatabase>
@@ -88,7 +115,7 @@ export async function issuePrescription(
     // declarado lá: uma emissão recusada consome um número e deixa um buraco
     // na sequência.
     const prescriptionId = await dependencies.prescriptionIds.next(transaction)
-    const sagaId = await dependencies.sagaIds.next(transaction)
+    const sagaId = command.sagaId ?? (await dependencies.sagaIds.next(transaction))
 
     const lines: PrescriptionLine[] = command.lines.map((line) => ({
       medicationId: MedicationId.of(line.medicationId),
@@ -176,6 +203,31 @@ export async function issuePrescription(
     // desfeito; descoberto aqui, ele derruba a transação que o produziu.
     parsePrescriptionCreated(envelope)
     await appendToOutbox(transaction, envelope)
+
+    // S1 NO LOG DE SAGA — e SÓ quando a saga é coreografada.
+    //
+    // A regra do repositório é "quem executa o passo escreve a entrada". Numa
+    // saga coreografada quem executa S1 é este serviço, e sem esta linha o
+    // fragmento do Prontuário começaria em S4, deixando a compensação C1 sem
+    // evidência de que o passo que ela desfaz chegou a acontecer — que é
+    // exatamente o primeiro dos três guardas do plano. Numa saga orquestrada
+    // quem executa S1 é o mediador, e ele já grava no log dele; gravar aqui
+    // também partiria em dois um log que a orquestração mantém inteiro.
+    //
+    // SÓ `completed`, nunca `started`. O `started` teria de ser gravado antes
+    // desta transação, e uma emissão recusada pelo domínio derruba a transação
+    // inteira — a entrada ficaria afirmando que uma prescrição que não existe
+    // começou a ser criada.
+    if (variantOf(sagaId) === 'choreography') {
+      await recordSagaStep(transaction, dependencies.clock, {
+        sagaId,
+        variant: 'choreography',
+        step: 'CreatePrescription',
+        kind: 'forward',
+        attempt: 1,
+        outcome: 'completed',
+      })
+    }
 
     return {
       prescriptionId: prescription.id,

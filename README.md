@@ -1,7 +1,7 @@
 # Hospital Integration Platform
 
 > Integração entre sistemas hospitalares autônomos, cada fluxo usando o estilo de API que ele realmente pede.
-> **Status: Fase 1 — dois serviços e uma transação feliz.** O EHR e a Farmácia rodam como **processos separados**, com bases logicamente separadas, trocando a prescrição por gRPC, com **outbox transacional e inbox com deduplicação**. E o **artefato do problema da §7.3** está commitado aqui, três fases antes da solução. **A SAGA e o CQRS são planejados, não presentes**: nada neste repositório compensa, não há log de saga, não há injeção de falha e não há modelo de leitura. Não há Laboratório, não há Gateway, não há autenticação e não há front-end. Ver [o que existe e o que não existe](#o-que-existe-neste-commit).
+> **Status: Fase 2 — a SAGA, nas duas variantes.** O EHR, a Farmácia e o **mediador** rodam como **processos separados**, com bases logicamente separadas. A prescrição é uma **SAGA de quatro passos e três compensações**, e as compensações **executam de verdade, contra broker e banco reais**: em **orquestração** (um mediador com log de saga persistido) e em **coreografia** (cada serviço reage a eventos, e nenhum componente conhece a sequência). Há **injeção de falha no limite de transporte**, **dead-letter queue** para a compensação que falha, e o **artefato do problema da §7.3** continua commitado três fases antes da solução. **A comparação entre as duas variantes ainda não foi medida**, e o **CQRS** continua planejado. Não há Laboratório, não há Gateway, não há autenticação e não há front-end. Ver [o que existe e o que não existe](#o-que-existe-neste-commit).
 > **Dados sintéticos.** Nenhum dado real de paciente é usado, armazenado ou processado neste projeto.
 
 ## O que este repositório mostra hoje
@@ -59,9 +59,92 @@ Três coisas, e a terceira é a que vale:
 O CQRS, que é a solução, chega na Fase 4. Até lá o problema fica publicado
 **sem solução**, e isto está escrito de propósito.
 
-### E a mesma prescrição atravessando os dois serviços
+### E a SAGA, nas duas variantes
 
-`yarn demo:prescription`, contra os quatro containers de pé. Saída real:
+`yarn demo:saga`, contra os cinco containers de pé. **Saída real**, colada de
+uma execução:
+
+```
+1. ORCHESTRATION. One request. The mediator calls the EHR over REST and the pharmacy over
+   gRPC, in order, and answers with the whole saga log — because it is the only component
+   that knows the saga ended.
+  POST http://localhost:4030/sagas/prescriptions
+  201  sagaId=SAGA-O-00001  conclusion=fulfilled
+    CreatePrescription         attempt 1  started
+    CreatePrescription         attempt 1  completed
+    ReserveStock               attempt 1  started
+    ReserveStock               attempt 1  completed
+    ConfirmDispensation        attempt 1  started
+    ConfirmDispensation        attempt 1  completed
+    MarkPrescriptionFulfilled  attempt 1  started
+    MarkPrescriptionFulfilled  attempt 1  completed
+    MarkPrescriptionFulfilled  attempt 1  concluded  fulfilled
+  stock MED-00001 -> {"medicationId":"MED-00001",...,"quantity":38,"reserved":0,"available":38}
+
+2. CHOREOGRAPHY. The same four steps, the same seven units of code, and NOBODY decides the
+   order: each service reacts to an event and runs its own step. The answer is PENDING,
+   and the rest happens when the messages move.
+  POST http://localhost:4010/prescriptions
+  201  {"prescriptionId":"PRE-00004","sagaId":"SAGA-00003","status":"pending","eventId":"EVT-EHR-00003"}
+       ^ PENDING. Nothing was reserved and nothing was dispensed yet.
+  drive 1  ehr      published [EVT-EHR-00001, EVT-EHR-00002, EVT-EHR-00003]  handled []
+  drive 1  pharmacy published [EVT-PHA-00001, ..., EVT-PHA-00004]  handled [EVT-EHR-00001, EVT-EHR-00003, EVT-PHA-00001, EVT-PHA-00003]
+  drive 2  ehr      published [EVT-EHR-00004]  handled [EVT-PHA-00002, EVT-PHA-00004]
+  settled after 3 drives
+  GET  http://localhost:4010/prescriptions/PRE-00004
+  200  {"prescriptionId":"PRE-00004",...,"status":"fulfilled","sagaId":"SAGA-00003","dispensationId":"DSP-00002",...}
+  stock MED-00001 -> {"medicationId":"MED-00001",...,"quantity":36,"reserved":0,"available":36}
+
+3. COMPENSATION, by the most honest path there is: no injection at all.
+   MED-00003 has one unit on the shelf and this prescription asks for
+   5. The pharmacy refuses because its own rule refuses.
+  stock before -> {"medicationId":"MED-00003",...,"quantity":1,"reserved":0,"available":1}
+  orchestration: sagaId=SAGA-O-00002
+                 conclusion=compensated  failedStep=ReserveStock
+    CreatePrescription         attempt 1  started
+    CreatePrescription         attempt 1  completed
+    ReserveStock               attempt 1  started
+    ReserveStock               attempt 1  failed  ReserveStock was refused: MED-00003 has 1 unit(s) available and 5 were r
+    MarkPrescriptionUnfulfilled attempt 1  started
+    MarkPrescriptionUnfulfilled attempt 1  completed
+    MarkPrescriptionUnfulfilled attempt 1  concluded  compensated
+  choreography:  sagaId=SAGA-00004
+  drive 1  ehr      published [EVT-EHR-00005, EVT-EHR-00006, EVT-EHR-00007]  handled []
+  drive 1  pharmacy published [EVT-PHA-00005]  handled [EVT-EHR-00005, EVT-EHR-00007]
+  drive 2  ehr      published [EVT-EHR-00008]  handled [EVT-PHA-00005]
+                 PRE-00006 -> unfulfilled
+  stock after  -> {"medicationId":"MED-00003",...,"quantity":1,"reserved":0,"available":1}
+
+The shelf is EXACTLY what it was. Both variants compensated, over the same seven named
+steps, and the only difference between them is who decided the order.
+```
+
+**Três coisas nessa saída não são cosméticas.**
+
+A primeira: a resposta da ORQUESTRAÇÃO traz o log inteiro, e a da COREOGRAFIA
+não traz nada parecido — porque na coreografia não existe componente que saiba
+que a saga acabou. O log dela fica partido entre `ehr.saga_log` e
+`pharmacy.saga_log`, e nenhum role alcança os dois: reconstruí-lo custa duas
+conexões, pela mesma recusa `42501` do problema da §7.3. É essa diferença que
+o `benchmark/saga-debuggability/` vai contar, e ela cai da arquitetura em vez
+de ter sido desenhada para a medição.
+
+A segunda: na drenagem da coreografia a Farmácia **confirma e ignora** os
+eventos da saga orquestrada (`EVT-EHR-00001`, `EVT-PHA-00001`). Os dois
+serviços publicam os mesmos fatos nas duas variantes; o que muda é quem reage.
+Sem esse filtro as duas conduziriam a mesma saga ao mesmo tempo.
+
+A terceira: a compensação ali **não foi injetada**. O seed tem um medicamento
+com menos unidades do que o cenário pede, a Farmácia recusa porque a regra dela
+recusa, e a prateleira volta ao valor exato de antes. A injeção de falha existe
+e é exercitada — mas ela é para S3 e S4, que no caminho feliz funcionam e
+precisam ser derrubados de fora.
+
+### E a mesma prescrição, passo a passo, pela coreografia
+
+`yarn demo:prescription`, contra os cinco containers de pé. É a MESMA saga
+coreografada da seção acima, narrada passo a passo — quem publica o quê, quem
+consome o quê, e por que a resposta HTTP não espera a Farmácia. Saída real:
 
 ```
 1. The EHR issues it. The aggregate ported from clean-vs-ddd evaluates the clinical
@@ -73,8 +156,8 @@ O CQRS, que é a solução, chega na Fase 4. Até lá o problema fica publicado
 
 2. The messaging pump is driven EXPLICITLY. No timer, no sleep: each drive publishes
    what is pending and drains what has arrived, and the loop stops by exhaustion.
-  drive 1  ehr      published [EVT-EHR-00001]  handled [EVT-EHR-00001]
-           pharmacy published [EVT-PHA-00001, EVT-PHA-00002]  handled []
+  drive 1  ehr      published [EVT-EHR-00001]  handled []
+           pharmacy published [EVT-PHA-00001, EVT-PHA-00002]  handled [EVT-EHR-00001, EVT-PHA-00001]
   drive 2  ehr      published [EVT-EHR-00002]  handled [EVT-PHA-00002]
            pharmacy published []  handled []
   drive 3  ehr      published []  handled []
@@ -91,9 +174,10 @@ O CQRS, que é a solução, chega na Fase 4. Até lá o problema fica publicado
   GET  http://localhost:4020/stock?medicationIds=MED-00001
   200  {"items":[{"medicationId":"MED-00001","label":"Medicamento Sintetico A","quantity":38,"reserved":0,"available":38}]}
 
-THIS IS NOT A SAGA. Nothing here compensates, there is no saga log and no fault can
-be injected. If ConfirmDispensation had failed, the reservation would stay held and
-the prescription would stay pending. Phase 2 is what closes that hole.
+THIS IS THE HAPPY PATH OF THE CHOREOGRAPHED SAGA, and it is only half of what phase 2
+built. Nothing failed here, so nothing compensated. `yarn demo:saga` runs the same four
+steps under the MEDIATOR as well, and then makes the pharmacy refuse — and the shelf
+comes back to exactly what it was.
 ```
 
 **O que move as mensagens é uma chamada, nunca um temporizador.** Não há
@@ -199,25 +283,43 @@ na linha dele — há um guarda que a recusa, em `docs/traceability.json`, campo
 | **Farmácia** — estoque, reserva, dispensação, servidor gRPC na 4021, schema `pharmacy` como `pharmacy_app` | **Construído** |
 | **Outbox transacional** — estado e evento na mesma transação, relay publicando depois | **Construído** |
 | **Inbox com deduplicação** — mensagem de broker e comando gRPC, um mecanismo só | **Construído** |
-| Caminho feliz ponta a ponta, com os dois serviços em **processos separados** | **Construído** |
+| Caminho feliz ponta a ponta, com os serviços em **processos separados** | **Construído** |
 | **`benchmark/patient-history/`** — o custo da autonomia de dados, medido e versionado | **Construído** |
 | Documento de arquitetura, passos 1 a 4, 5 e 7 | **Construído** |
-| `docker compose up --build` com quatro containers | **Construído** |
-| **SAGA, compensação, log de saga, injeção de falha, DLQ** | **Planejado — Fase 2** |
+| `docker compose up --build` com cinco containers | **Construído** |
+| **Os quatro passos e as três compensações como unidades nomeadas**, reusadas pelas duas variantes | **Construído** |
+| **Orquestração** — mediador em processo próprio, com log de saga persistido no schema `saga` | **Construído** |
+| **Coreografia** — cada serviço reage a eventos; **nenhum componente conhece a sequência**, imposto por regra de dependência | **Construído** |
+| **Injeção de falha no limite de transporte** — interceptor gRPC, gancho do servidor JSON e middleware do consumidor AMQP | **Construído** |
+| **Log de saga persistido**, nos três schemas, escrito por quem executa o passo | **Construído** |
+| **Dead-letter queue** para a compensação que falha, com `compensation_failed` no log | **Construído** |
+| **A matriz completa de dez cenários de compensação** | **Parcial — os mecanismos estão exercitados; a matriz não** |
+| **`benchmark/saga-debuggability/`** — a comparação da §7.2 como número | **Ainda não medido** |
+| **ADR-002 — orquestração ou coreografia** | Ainda não escrito |
 | **CQRS e modelo de leitura** | **Planejado — Fase 4** |
 | Laboratório, Gateway | Ainda não implementado |
 | Autenticação, RBAC, TLS, auditoria de leitura | Ainda não implementado |
 | Micro frontends | Ainda não implementado |
 | Medição de latência própria | Ainda não implementado |
 
-**O que "planejado, não presente" significa aqui, por extenso.** O caminho que
-atravessa os dois serviços tem quatro passos e nenhuma compensação: se
-`ConfirmDispensation` falhasse depois de `ReserveStock` ter funcionado, a
-reserva ficaria `held` para sempre e a prescrição ficaria `pending`. Não existe
-tabela que diga em que passo um fluxo parou, não há como injetar falha, e
-nenhum teste desta fase pode ser citado como evidência de compensação. O
-medicamento de estoque deliberadamente insuficiente já está no seed — ele é o
-insumo da Fase 2 e **não é usado por nada aqui**, e há um teste que assere isso.
+**O que "parcial" significa aqui, por extenso.** A máquina está de pé e
+exercitada: os sete passos existem como unidades nomeadas reusadas pelas duas
+variantes, a compensação executa contra broker e banco reais, a falha é
+injetada no limite de transporte por um plano explícito chaveado por `sagaId`,
+e uma compensação que esgota as tentativas vai para a dead-letter exchange. O
+que **não** existe ainda é a **matriz completa** que o plano exige — quatro
+pontos de falha × duas variantes mais os dois caminhos felizes, cada cenário
+com as três asserções obrigatórias — nem a medição de depurabilidade, nem o
+ADR. Os cenários que existem hoje estão em `packages/saga/compensation/` e são
+**prova de mecanismo**, declarada como tal no topo do arquivo: eles mostram que
+cada peça funciona, não que a matriz foi percorrida.
+
+**E a compensação que falha não se resolve sozinha.** Quando uma compensação
+esgota as tentativas pinadas, a mensagem vai para a dead-letter exchange, o log
+de saga registra `compensation_failed` com o nome do passo, a saga **não** é
+marcada como concluída e o estoque fica preso. **A partir daí a resolução é
+intervenção humana** — não há recuperação automática, e uma SAGA que alegasse
+se recuperar de tudo seria uma SAGA que não foi exercitada.
 
 ## Requisitos arquiteturais
 
@@ -232,21 +334,22 @@ detalhados com cenário de qualidade e resposta arquitetural em
 
 ## Padrões aplicados
 
-A tabela diz o que cada um resolve e em que fase ele chega. **Só um deles está
-construído**, e as outras linhas não são promessa disfarçada de progresso.
+A tabela diz o que cada um resolve e em que fase ele chega. As linhas que não
+dizem **Construído** não são promessa disfarçada de progresso.
 
 | Padrão | Onde | Para quê | Estado |
 |---|---|---|---|
 | **Database per Service** | Todos | Autonomia de dados; bases logicamente separadas | **Construído — a fronteira é imposta pelo banco** |
 | **Outbox transacional / Inbox** | Entre o EHR e a Farmácia | Não existir estado sem o seu evento, nem efeito duas vezes | **Construído na Fase 1** |
-| **SAGA** | Prescrição → estoque → dispensação | Consistência eventual sem transação distribuída; compensação quando o estoque falha | **Planejado — Fase 2** |
+| **SAGA** | Prescrição → estoque → dispensação | Consistência eventual sem transação distribuída; compensação quando o estoque falha | **Construído nas duas variantes — a compensação executa e está sob teste** |
+| **Dead-letter queue** | A compensação que falha | Falhar alto em vez de em silêncio, quando o sistema não se resolve sozinho | **Construído na Fase 2** |
 | **API Gateway** | Entrada única | Autenticação antes de rotear para os serviços | Planejado — Fase 3 |
 | **Circuit Breaker** | Chamadas entre serviços | Impedir que um sistema lento derrube a cadeia | Planejado — Fase 3 |
 | **CQRS** | Consultas sobre o histórico do paciente | Separar leitura pesada da escrita transacional | **Planejado — Fase 4** |
 
-As duas variantes de SAGA — **coreografia** e **orquestração** — serão implementadas e comparadas, não apenas citadas. Há uma eficiência deliberada nisso: coreografia é o padrão **Broker** e orquestração é o padrão **Mediator**, do Capítulo 6 do livro da disciplina. Uma implementação demonstra dois conteúdos da ementa.
+As duas variantes de SAGA — **coreografia** e **orquestração** — estão implementadas, sobre os MESMOS sete passos: a única diferença entre elas é quem decide a ordem. Há uma eficiência deliberada nisso: coreografia é o padrão **Broker** e orquestração é o padrão **Mediator**, do Capítulo 6 do livro da disciplina. Uma implementação demonstra dois conteúdos da ementa.
 
-<!-- traceability:saga.variant-comparison --> A comparação entre elas não é sobre elegância. É a pergunta que se enfrenta em produção: **quando a saga falha no meio, qual das duas você consegue depurar?** A métrica é contagem — passos para rastrear uma saga falha, e quem precisa conhecer quem — e ela está **ainda não medido**: o artefato é `benchmark/saga-debuggability/results.json` e ele nasce na Fase 2.
+<!-- traceability:saga.variant-comparison --> A comparação entre elas não é sobre elegância. É a pergunta que se enfrenta em produção: **quando a saga falha no meio, qual das duas você consegue depurar?** A métrica é contagem — passos para rastrear uma saga falha, e quem precisa conhecer quem — e ela está **ainda não medido**: o artefato é `benchmark/saga-debuggability/results.json` e ele não existe neste commit. O que existe é a superfície que ele vai contar: o log da orquestração sai de uma conexão, com um role; o da coreografia sai de duas, porque ele é partido entre dois schemas que nenhum role alcança ao mesmo tempo.
 
 ### A sequência problema → solução
 
@@ -304,25 +407,43 @@ afirmados:
    ficar vermelho está em `scripts/fixtures/dependency-versions/`.
 
 ```
-apps/ehr/               → prontuário: REST, prescrição em forma DDD, caminho para a frente
-apps/pharmacy/          → farmácia: estoque, reserva, dispensação, servidor gRPC
-packages/contracts/     → .proto de prescrição e os eventos do caminho feliz
+apps/ehr/               → prontuário: REST, prescrição em forma DDD, reações da coreografia
+apps/pharmacy/          → farmácia: estoque, reserva, dispensação, compensações, servidor gRPC
+apps/orchestrator/      → o MEDIADOR: o único processo que conhece a sequência dos passos
+packages/contracts/     → .proto de prescrição e compensação, e os eventos das duas variantes
 packages/domain/        → agregado Prescription, portado do clean-vs-ddd
-packages/messaging/     → outbox, inbox, sessão de broker, relógio injetado
+packages/messaging/     → outbox, inbox, sessão de broker, dead-letter, relógio injetado
 packages/persistence/   → migrations, roles, runner que aplica como cada role
+packages/saga/          → os 7 passos, o log, as duas variantes e o injetor de falha
 benchmark/              → o custo da autonomia de dados, medido e versionado
-e2e/                    → os dois serviços exercitados de fora, em processos separados
+e2e/                    → os serviços exercitados de fora, em processos separados
 scripts/                → guardas: dependência uniforme, rastreabilidade, prosa, origem, cobertura do compilador
 docs/arquitetura/       → o documento em 13 passos, um arquivo por passo
 frontend/               → ainda não existe
 ```
 
-**As regras de dependência são configuração, não acordo.** Sete regras em
+**As regras de dependência são configuração, não acordo.** Nove regras em
 `.dependency-cruiser.js`, cada uma com uma fixture negativa sobre a qual ela
-**tem** de disparar. Três nasceram nesta fase, porque antes dela não havia o
-que proibir: um serviço não importa o outro (a comunicação atravessa gRPC e
-broker, nunca import), a mensageria não conhece o domínio, e nenhum serviço
-importa o benchmark — que reinicia o banco.
+**tem** de disparar. **Duas nasceram na Fase 2 e são as mais importantes do
+repositório**, porque elas impõem a diferença entre as duas variantes:
+
+- **`only-the-orchestrator-knows-the-sequence`** — nenhum serviço, e nenhum
+  arquivo da coreografia, pode ALCANÇAR `packages/saga/orchestration/`. É o que
+  torna "nenhum componente conhece a sequência" uma propriedade verificada
+  sobre o grafo de imports em vez de uma frase num diagrama.
+- **`compensation-specs-do-not-use-the-in-process-bus`** — a decisão D4 do
+  plano por extenso: nenhum teste de compensação pode passar por um barramento
+  em processo. Coreografia sobre `EventEmitter` não é o padrão Broker; é
+  chamada de função, e um teste assim provaria que uma função chama outra.
+
+As duas são de **alcançabilidade**, não de import direto, porque o caminho real
+não seria um import direto — seria um barril no meio. E as duas foram
+confrontadas com a mutação que as derruba: um serviço importando a sequência, e
+um spec de compensação importando o barramento. A segunda **passou verde na
+primeira tentativa**, por dois motivos somados, e o conserto está em
+`scripts/dependency-rules.spec.ts`: hoje um import do workspace que não resolve
+é build vermelho, porque uma aresta que não entra no grafo é uma regra que
+nunca dispara.
 
 <!-- traceability:domain.prescription --> O `packages/domain/` é **portado**, não reescrito: cada arquivo carrega um cabeçalho `// origem: clean-vs-ddd@<sha> ...` e `scripts/check-domain-origin.ts` compara o conteúdo, byte a byte, com o arquivo do irmão no SHA pinado. Escrever código novo dentro de `packages/domain/src` deixa o guarda vermelho — é o que faz "o modelo produzido lá roda aqui" (§6.1) significar alguma coisa.
 
@@ -347,10 +468,11 @@ aparecer no diff.
 
 ```bash
 yarn install --immutable
-docker compose up -d --build --wait   # quatro containers, as imagens por digest
+docker compose up -d --build --wait   # cinco containers, as imagens por digest
 yarn db:migrate                       # idempotente; roda de novo sem reaplicar nada
 yarn test                             # inclui os testes contra o banco e o broker de verdade
 yarn build                            # tsc --noEmit sobre todos os workspaces
+yarn lint:deps                        # as nove regras de dependência, com as fixtures
 yarn evidence:denied-join             # a evidência do problema, impressa
 yarn benchmark:patient-history        # a evidência do problema, medida e versionada
 ```
@@ -374,24 +496,35 @@ $ docker compose exec -T ehr node -e "fetch('http://ehr:4010/health').then(r=>r.
 {"service":"ehr","status":"up"}   # de DENTRO da rede, ele responde
 ```
 
-Para alcançá-los do host — `yarn demo:prescription` precisa disso — há a
-sobreposição de desenvolvimento, que muda **uma** coisa:
+Para alcançá-los do host — `yarn demo:saga` precisa disso — há a sobreposição
+de desenvolvimento, que muda **duas** coisas: ela publica as portas e **liga o
+injetor de falha**.
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build --wait
-yarn demo:prescription
+yarn demo:saga            # as duas variantes, e a compensação
+yarn demo:prescription    # a mesma saga coreografada, narrada passo a passo
 ```
 
 Ela é uma sobreposição e não um perfil porque um perfil do Compose seleciona
 **serviço**, não mapeamento de porta: fazer com perfil exigiria declarar `ehr`
 duas vezes, e as duas subiriam contra o mesmo banco.
 
+**O injetor de falha fica atrás de `HOSPITAL_FAULT_INJECTION`, e no arquivo
+padrão ele está instalado e inerte.** Os três limites de transporte — o
+interceptor do servidor gRPC, o gancho do servidor JSON e o middleware do
+consumidor AMQP — estão sempre no caminho da requisição de verdade,
+consultando um plano que, desligado, responde sempre "não falhe". É essa
+igualdade entre os dois mundos que faz o controle negativo de cada cenário de
+compensação diferir em **uma** variável de ambiente e em mais nada.
+
 > **`yarn benchmark:patient-history` REINICIA O BANCO.** Cada fase da medição
 > devolve o Postgres ao estado em que as migrations o deixaram, sequências
-> incluídas, e esvazia a fila do Prontuário — é o que torna duas execuções
+> incluídas, e esvazia as filas dos dois serviços — é o que torna duas execuções
 > idênticas. Ele sobe a sua própria cópia dos dois serviços, em portas próprias,
-> e usa um prefixo de fila próprio para não disputar mensagens com a instância
-> do compose.
+> e usa um prefixo de topologia próprio para não disputar mensagens com a
+> instância do compose. **A suíte de saga faz o mesmo**, com um terceiro
+> conjunto de portas e um terceiro prefixo, e sobe também o mediador.
 
 Os testes de persistência **falham** se o Postgres não estiver de pé — eles não
 se desligam sozinhos. Um teste de integração que vira `skip` quando a
@@ -425,7 +558,7 @@ pequeno e fechado. Cada marco abaixo é **entregável sozinho**.
 | Marco | Entrega | Estado |
 |---|---|---|
 | **1 · Fundação** | Monorepo, persistência com roles imposta, contratos do núcleo, documento passos 1–4, CI | **Entregue — tag `m1`** |
-| **2 · Núcleo transacional** | EHR + Farmácia + SAGA nas duas variantes | **Parcial — os dois serviços e o caminho feliz existem; a SAGA não.** Sem tag: a Fase 1 não fecha marco |
+| **2 · Núcleo transacional** | EHR + Farmácia + SAGA nas duas variantes | **Parcial — os serviços, o caminho feliz e a SAGA nas duas variantes existem; a matriz de dez cenários, a medição de depurabilidade e o ADR não.** Sem tag: o marco fecha quando a evidência existir |
 | **3 · Integração** | Laboratório + os 4 estilos aplicados + Gateway com autenticação | Não iniciado |
 | **4 · Leitura e apresentação** | CQRS + micro frontends + trilha de auditoria de leitura | Não iniciado |
 | **5 · Documento completo** | Passos 11–13 e fechamento | Não iniciado |
@@ -443,7 +576,11 @@ pequeno e fechado. Cada marco abaixo é **entregável sozinho**.
 - [x] **M2** — EHR e Farmácia, cada um com sua base lógica, em processos separados
 - [x] **M2** — Outbox transacional, inbox com deduplicação e o caminho feliz ponta a ponta
 - [x] **M2** — O artefato do problema da §7.3, commitado três fases antes da solução
-- [ ] **M2** — SAGA de prescrição em coreografia e em orquestração, com a matriz de compensação
+- [x] **M2** — SAGA de prescrição em coreografia e em orquestração, sobre os mesmos sete passos
+- [x] **M2** — Injeção de falha no limite de transporte, por plano explícito chaveado por `sagaId`
+- [x] **M2** — Dead-letter queue para a compensação que falha, com a saga não concluída
+- [ ] **M2** — A matriz de dez cenários de compensação, com as três asserções em cada um
+- [ ] **M2** — `benchmark/saga-debuggability/` e o ADR-002 com os números ancorados
 - [ ] **M3** — Laboratório, os 4 estilos aplicados, Gateway com OAuth 2.0 / JWT
 - [ ] **M4** — CQRS, RBAC por recurso, trilha de auditoria de leitura, micro frontends
 - [ ] **M5** — Documento de arquitetura passos 11 a 13
@@ -459,7 +596,7 @@ antes da fase que o resolveria.
 | **Autenticação e autorização** | **Em aberto.** Foi adiada do `api-styles-lab` **e** do `micro-frontends-4-ways` para cá, e aqui ela é da Fase 3. Enquanto esta fase não existir, **autenticação não existe em lugar nenhum do portfólio** |
 | **Estado compartilhado entre micro frontends** | **Em aberto.** É o item que a §5.7 do lab irmão adiou para cá; chega na Fase 5 |
 | Latência medida neste repositório | Em aberto. É o único caminho para a palavra "latência" entrar numa justificativa daqui |
-| **DLQ para mensagem envenenada** | **Em aberto, e é um buraco visível.** Um handler que recusa a mensagem a devolve à fila, e uma que ele nunca consiga processar volta para sempre. O destino honesto é uma dead-letter exchange, que é da Fase 2 — e foi por causa dela que o plano escolheu RabbitMQ |
+| **DLQ para mensagem envenenada** | **Construída na Fase 2.** As filas dos dois serviços são declaradas com `x-dead-letter-exchange`, e uma compensação que esgota as tentativas pinadas é recusada sem requeue — o BROKER a roteia para a DLQ. O que continua em aberto é o outro lado: **nada consome a DLQ**, e tirar uma mensagem de lá é trabalho humano |
 | **Agendador que aciona o relay** | Em aberto. O `pump` é chamado, nunca agendado. Em produção viria de um agendador ou de um consumidor permanente; aqui não há daemon, e um temporizador no container faria a saída colada acima depender de relógio |
 | Separação física dos bancos | Modelada no passo 6, com gatilho nomeado. Construída: não |
 | Serviço de Agendamento | Extensão futura. Nada neste repositório depende dele |

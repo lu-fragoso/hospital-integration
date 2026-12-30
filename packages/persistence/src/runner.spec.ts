@@ -37,8 +37,8 @@ function withoutComments(sql: string): string {
     .join('\n')
 }
 
-describe('the migration set, as it stands in phase 1', () => {
-  it('is the nine files, in the order the filenames impose', () => {
+describe('the migration set, as it stands in phase 2', () => {
+  it('is the thirteen files, in the order the filenames impose', () => {
     // Pino literal, não contagem. Uma migration nova é um ato deliberado e tem
     // de aparecer num diff de teste; uma migration que SUMIU tem de ficar
     // vermelha em vez de ser varrida em silêncio.
@@ -52,15 +52,25 @@ describe('the migration set, as it stands in phase 1', () => {
       '006-ehr-messaging.sql',
       '007-pharmacy-fulfilment.sql',
       '008-pharmacy-messaging.sql',
+      '009-saga-role-and-schema.sql',
+      '010-ehr-saga-log.sql',
+      '011-pharmacy-saga-log-and-compensation.sql',
+      '012-saga-orchestration-log.sql',
     ])
   })
 
-  it('applies exactly one file as the superuser, and it is the one that creates the roles', () => {
+  it('applies two files as the superuser, and both exist to create a role', () => {
     // Esta é a asserção que impede o modo de falha mais confortável do
     // repositório: fazer tudo como `postgres` porque funciona sempre.
+    //
+    // ERAM DUAS A PARTIR DA FASE 2, e a segunda tem a mesma justificativa
+    // estrutural da primeira: `CREATE ROLE` não é delegável, e o mediador da
+    // saga precisou de um role próprio. Nenhuma outra migration pode entrar
+    // nesta lista sem que o diff deste teste mostre.
     const asAdmin = migrations.filter((migration) => migration.applyAs === ADMIN_ROLE)
     expect(asAdmin.map((migration) => migration.filename)).toEqual([
       '000-bootstrap-roles-and-schemas.sql',
+      '009-saga-role-and-schema.sql',
     ])
   })
 
@@ -77,6 +87,10 @@ describe('the migration set, as it stands in phase 1', () => {
       '006-ehr-messaging.sql -> ehr_app',
       '007-pharmacy-fulfilment.sql -> pharmacy_app',
       '008-pharmacy-messaging.sql -> pharmacy_app',
+      '009-saga-role-and-schema.sql -> admin',
+      '010-ehr-saga-log.sql -> ehr_app',
+      '011-pharmacy-saga-log-and-compensation.sql -> pharmacy_app',
+      '012-saga-orchestration-log.sql -> saga_app',
     ])
   })
 
@@ -181,6 +195,7 @@ describe('password substitution', () => {
           POSTGRES_LABORATORY_APP_PASSWORD: 'c',
           POSTGRES_READMODEL_APP_PASSWORD: 'd',
           POSTGRES_AUDIT_OWNER_PASSWORD: 'e',
+          POSTGRES_SAGA_APP_PASSWORD: 'f',
         }),
       )
       expect(filled, migration.filename).not.toContain('${')
@@ -212,7 +227,7 @@ describe('no domain table carries DEFAULT now()', () => {
     (migration) => !migration.filename.includes('audit') && migration.applyAs !== ADMIN_ROLE,
   )
 
-  it('scans the migrations that create domain tables, and there are six of them', () => {
+  it('scans the migrations that create domain tables, and there are nine of them', () => {
     // O piso da varredura. Sem ele, um filtro que parasse de casar deixaria
     // este bloco verde tendo lido zero arquivos.
     expect(domainMigrations.map((migration) => migration.filename)).toEqual([
@@ -222,6 +237,9 @@ describe('no domain table carries DEFAULT now()', () => {
       '006-ehr-messaging.sql',
       '007-pharmacy-fulfilment.sql',
       '008-pharmacy-messaging.sql',
+      '010-ehr-saga-log.sql',
+      '011-pharmacy-saga-log-and-compensation.sql',
+      '012-saga-orchestration-log.sql',
     ])
   })
 

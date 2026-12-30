@@ -36,6 +36,8 @@ export {
   brokerUrlFromEnvironment,
   topologyPrefixOf,
   BrokerSession,
+  DEAD_LETTER_EXCHANGE,
+  DEAD_LETTER_QUEUE,
   MissingBrokerConfiguration,
   type BrokerEnvironment,
   type DeliveredMessage,
@@ -45,9 +47,23 @@ export {
   readDelivery,
   QueueConsumer,
   type ConsumerOptions,
+  type DeliveryDecision,
   type DeliveryHandler,
   type DrainReport,
 } from './src/consumer.ts'
+// O ADAPTADOR EM PROCESSO NÃO É REEXPORTADO AQUI, e a ausência é o que torna
+// a regra de dependência da Fase 2 capaz de proibir o que ela promete.
+//
+// Se ele saísse por este índice, qualquer `import { BrokerSession } from
+// '@hospital/messaging'` ALCANÇARIA o barramento em processo pelo barril — e a
+// regra `compensation-specs-do-not-use-the-in-process-bus`, que é de
+// alcançabilidade, ficaria vermelha sobre código legítimo. A saída fácil seria
+// afrouxá-la para "import direto apenas", que é como ela deixaria de proibir o
+// caso real: um helper no meio do caminho.
+//
+// Quem precisa dele entra pelo subcaminho `@hospital/messaging/in-process`,
+// declarado no `exports` do `package.json`, e isso aparece no diff de quem
+// importar.
 export { MessagingPump, PumpDidNotSettle, type PumpReport } from './src/pump.ts'
 export {
   closeServer,
@@ -55,6 +71,7 @@ export {
   listen,
   matchRoute,
   readJsonBody,
+  type BeforeHandler,
   type ErrorTranslator,
   type JsonHandler,
   type JsonRequest,

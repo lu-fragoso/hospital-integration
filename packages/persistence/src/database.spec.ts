@@ -69,7 +69,7 @@ describe('every pooled connection is checked, not only the first', () => {
   it('knows a password variable for every migration role', () => {
     // Piso sobre a lista de roles: um role novo sem variável de senha só
     // apareceria na primeira conexão dele, em produção.
-    expect(MIGRATION_ROLES.length).toBe(6)
+    expect(MIGRATION_ROLES.length).toBe(7)
   })
 })
 
@@ -131,12 +131,30 @@ describe('the outbox and the inbox are the same tables in both schemas', () => {
     return result.rows.map((row) => row.described)
   }
 
-  it('describes the outbox identically in ehr and in pharmacy', async () => {
+  it('describes the saga log identically in all three schemas', async () => {
+    // Três schemas, três donos, um DDL escrito três vezes — porque cada
+    // migration é aplicada por UM role. O que impede as três de derivarem é
+    // esta comparação contra o catálogo do Postgres: `packages/saga` escreve
+    // nas três com o MESMO SQL não qualificado, resolvido por `search_path`,
+    // e uma coluna a mais de um lado seria um pacote que funciona num serviço
+    // e quebra no outro.
+    const ehr = await columnsOf('ehr', 'saga_log')
+    expect(ehr.length).toBeGreaterThanOrEqual(9)
+    expect(await columnsOf('pharmacy', 'saga_log')).toEqual(ehr)
+    expect(await columnsOf('saga', 'saga_log')).toEqual(ehr)
+  })
+
+  it('describes the outbox identically in ehr, pharmacy and saga', async () => {
     const ehr = await columnsOf('ehr', 'outbox')
     // Piso: uma consulta que devolvesse nada compararia duas listas vazias e
     // ficaria verde.
     expect(ehr.length).toBe(8)
     expect(await columnsOf('pharmacy', 'outbox')).toEqual(ehr)
+    // O mediador tem outbox e NÃO tem inbox: ele comanda e não consome evento
+    // de ninguém. A ausência é a decisão, e é parte de "quem precisa conhecer
+    // quem".
+    expect(await columnsOf('saga', 'outbox')).toEqual(ehr)
+    expect(await columnsOf('saga', 'inbox')).toEqual([])
   })
 
   it('describes the inbox identically in ehr and in pharmacy', async () => {

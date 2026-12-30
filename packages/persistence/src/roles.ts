@@ -11,6 +11,12 @@ export const APPLICATION_ROLES = [
   'pharmacy_app',
   'laboratory_app',
   'readmodel_app',
+  // O MEDIADOR DA SAGA. Não é um dos serviços da §7.1 — é o dono do log de
+  // orquestração, e ele tem role próprio pela mesma razão que `audit` tem:
+  // se o log do mediador morasse no schema de um serviço, aquele serviço seria
+  // o orquestrador por acidente de localização, e a comparação com a
+  // coreografia ficaria viciada. Ver a migration 009.
+  'saga_app',
 ] as const
 
 export type ApplicationRole = (typeof APPLICATION_ROLES)[number]

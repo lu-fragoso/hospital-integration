@@ -235,6 +235,7 @@ __metadata:
     "@hospital/domain": "workspace:^"
     "@hospital/messaging": "workspace:^"
     "@hospital/persistence": "workspace:^"
+    "@hospital/saga": "workspace:^"
     kysely: "npm:^0.29.10"
     pg: "npm:^8.23.1"
   languageName: unknown
@@ -246,6 +247,21 @@ __metadata:
   dependencies:
     "@hospital/contracts": "workspace:^"
     amqplib: "npm:^2.4.5"
+    pg: "npm:^8.23.1"
+  languageName: unknown
+  linkType: soft
+
+"@hospital/orchestrator@workspace:apps/orchestrator":
+  version: 0.0.0-use.local
+  resolution: "@hospital/orchestrator@workspace:apps/orchestrator"
+  dependencies:
+    "@grpc/grpc-js": "npm:^1.14.7"
+    "@grpc/proto-loader": "npm:^0.8.1"
+    "@hospital/contracts": "workspace:^"
+    "@hospital/messaging": "workspace:^"
+    "@hospital/persistence": "workspace:^"
+    "@hospital/saga": "workspace:^"
+    kysely: "npm:^0.29.10"
     pg: "npm:^8.23.1"
   languageName: unknown
   linkType: soft
@@ -265,6 +281,20 @@ __metadata:
   dependencies:
     "@grpc/grpc-js": "npm:^1.14.7"
     "@grpc/proto-loader": "npm:^0.8.1"
+    "@hospital/contracts": "workspace:^"
+    "@hospital/messaging": "workspace:^"
+    "@hospital/persistence": "workspace:^"
+    "@hospital/saga": "workspace:^"
+    kysely: "npm:^0.29.10"
+    pg: "npm:^8.23.1"
+  languageName: unknown
+  linkType: soft
+
+"@hospital/saga@workspace:^, @hospital/saga@workspace:packages/saga":
+  version: 0.0.0-use.local
+  resolution: "@hospital/saga@workspace:packages/saga"
+  dependencies:
+    "@grpc/grpc-js": "npm:^1.14.7"
     "@hospital/contracts": "workspace:^"
     "@hospital/messaging": "workspace:^"
     "@hospital/persistence": "workspace:^"

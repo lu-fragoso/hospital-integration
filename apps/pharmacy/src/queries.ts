@@ -75,7 +75,7 @@ export interface ReservationView {
   readonly reservationId: string
   readonly sagaId: string
   readonly prescriptionId: string
-  readonly status: 'held' | 'consumed'
+  readonly status: 'held' | 'consumed' | 'released'
   readonly lines: readonly { readonly medicationId: string; readonly quantity: number }[]
 }
 

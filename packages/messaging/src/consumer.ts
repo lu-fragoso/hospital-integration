@@ -16,13 +16,33 @@
 import { ContractViolation, requireObject, requireString } from '@hospital/contracts'
 import type { BrokerSession, DeliveredMessage } from './broker.ts'
 
-export type DeliveryHandler = (message: DeliveredMessage) => Promise<void>
+/**
+ * O QUE O HANDLER DEVOLVE, e por que ele devolve alguma coisa.
+ *
+ *   `'ack'` (ou nada)  — tratada; sai da fila.
+ *   `'dead-letter'`    — tratada ATÉ ONDE DAVA, e o que restou é para humano.
+ *                        A mensagem é recusada sem requeue e o BROKER a roteia
+ *                        para a dead-letter exchange.
+ *   lançar uma exceção — não tratada; volta para a fila e é reentregue.
+ *
+ * A terceira opção já existia. A segunda chegou com a Fase 2 e tinha de ser um
+ * VALOR DE RETORNO, não uma exceção: o handler precisa ter COMMITADO a sua
+ * transação — a entrada `compensation_failed` no log de saga — antes de a
+ * mensagem ser recusada. Uma exceção não distingue "falhei e quero tentar de
+ * novo" de "desisti e já registrei que desisti", e confundir as duas é como
+ * uma compensação presa volta para sempre ou some sem rastro.
+ */
+export type DeliveryDecision = 'ack' | 'dead-letter'
+
+export type DeliveryHandler = (message: DeliveredMessage) => Promise<DeliveryDecision | void>
 
 export interface DrainReport {
   /** Os `eventId` processados e confirmados nesta drenagem, em ordem de chegada. */
   readonly handled: readonly string[]
   /** Os que o handler recusou. Devolvidos à fila; ver o `nack` de `broker.ts`. */
   readonly failed: readonly { readonly messageId: string; readonly reason: string }[]
+  /** Os que o handler ENTREGOU À DLQ. Ver `DeliveryDecision`. */
+  readonly deadLettered: readonly string[]
 }
 
 export interface ConsumerOptions {
@@ -48,6 +68,7 @@ export class QueueConsumer {
   async drain(): Promise<DrainReport> {
     const handled: string[] = []
     const failed: { messageId: string; reason: string }[] = []
+    const deadLettered: string[] = []
     for (let pulled = 0; pulled < this.maximumPerDrain; pulled += 1) {
       const message = await this.session.fetch(this.queue)
       if (message === null) break
@@ -65,7 +86,12 @@ export class QueueConsumer {
       }
 
       try {
-        await this.handler(delivered)
+        const decision = await this.handler(delivered)
+        if (decision === 'dead-letter') {
+          this.session.deadLetter(message)
+          deadLettered.push(delivered.messageId)
+          continue
+        }
         this.session.ack(message)
         handled.push(delivered.messageId)
       } catch (error) {
@@ -76,7 +102,7 @@ export class QueueConsumer {
         break
       }
     }
-    return { handled, failed }
+    return { handled, failed, deadLettered }
   }
 }
 

@@ -126,9 +126,10 @@ async function main(): Promise<void> {
   out('database would refuse either with 42501. Everything that crossed went over gRPC and')
   out('over the broker.')
   out('')
-  out('THIS IS NOT A SAGA. Nothing here compensates, there is no saga log and no fault can')
-  out('be injected. If ConfirmDispensation had failed, the reservation would stay held and')
-  out('the prescription would stay pending. Phase 2 is what closes that hole.')
+  out('THIS IS THE HAPPY PATH OF THE CHOREOGRAPHED SAGA, and it is only half of what phase 2')
+  out('built. Nothing failed here, so nothing compensated. `yarn demo:saga` runs the same four')
+  out('steps under the MEDIATOR as well, and then makes the pharmacy refuse — and the shelf')
+  out('comes back to exactly what it was.')
 }
 
 async function callQuiet(method: string, url: string): Promise<unknown> {

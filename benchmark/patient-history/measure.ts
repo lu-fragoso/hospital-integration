@@ -38,7 +38,8 @@ import {
   type ComposedPrescription,
   type MeasuredCall,
 } from './fan-out.ts'
-import { prescriptionFlowQueue } from '@hospital/ehr'
+import { ehrSagaQueue } from '@hospital/ehr'
+import { pharmacySagaQueue } from '@hospital/pharmacy'
 import { brokerUrlFromEnvironment, BrokerSession } from '@hospital/messaging'
 import { BENCHMARK_TOPOLOGY_PREFIX, startServices, type StartedServices } from './services.ts'
 
@@ -316,7 +317,7 @@ export interface PatientHistoryResults {
     readonly patientId: string
     readonly resetConnectionsRequired: number
     readonly resetRoles: readonly string[]
-    readonly whyTwoConnections: string
+    readonly whyOneConnectionPerSchema: string
     readonly issuedPrescription: string
     readonly forwardPath: SettleTrace
   }
@@ -334,8 +335,8 @@ export interface PatientHistoryResults {
 }
 
 /**
- * O estado inicial de CADA fase: banco como as migrations o deixaram, e a fila
- * do Prontuário vazia.
+ * O estado inicial de CADA fase: banco como as migrations o deixaram, e as
+ * filas dos dois serviços vazias.
  *
  * As duas metades são obrigatórias. Uma mensagem sobrando de uma fase anterior
  * seria processada pela seguinte, e o relatório mudaria sem nada no código ter
@@ -345,9 +346,10 @@ export interface PatientHistoryResults {
 async function resetWorld(
   environment: Environment,
   broker: BrokerSession,
-  queue: string,
+  queues: readonly string[],
 ): Promise<{ readonly reset: Awaited<ReturnType<typeof resetToSeed>>; readonly purged: number }> {
-  const purged = await broker.purge(queue)
+  let purged = 0
+  for (const queue of queues) purged += await broker.purge(queue)
   const reset = await resetToSeed(environment)
   return { reset, purged }
 }
@@ -355,7 +357,11 @@ async function resetWorld(
 export async function measurePatientHistory(
   environment: Environment = localEnvironment(),
 ): Promise<PatientHistoryResults> {
-  const queue = prescriptionFlowQueue({ HOSPITAL_TOPOLOGY_PREFIX: BENCHMARK_TOPOLOGY_PREFIX })
+  // DUAS FILAS AGORA, E A SEGUNDA E A DA FARMACIA. A Fase 2 tirou a sequencia
+  // de dentro do Prontuario: cada servico passou a ter a fila das reacoes
+  // DELE, e uma medicao que purgasse so uma comecaria da sobra da outra.
+  const topology = { HOSPITAL_TOPOLOGY_PREFIX: BENCHMARK_TOPOLOGY_PREFIX }
+  const queues = [ehrSagaQueue(topology), pharmacySagaQueue(topology)]
   const services = await startServices()
   const broker = await BrokerSession.open(
     brokerUrlFromEnvironment(environment),
@@ -363,7 +369,7 @@ export async function measurePatientHistory(
   )
   try {
     // ── FASE A — a linha de base: fan-out sobre um histórico já assentado.
-    const { reset: resetReport } = await resetWorld(environment, broker, queue)
+    const { reset: resetReport } = await resetWorld(environment, broker, queues)
     const issued = await issue(services)
     const forwardPath = await settle(services)
     const baseline = await fanOutPatientHistory(
@@ -417,7 +423,7 @@ export async function measurePatientHistory(
     }
 
     // ── FASE B — a leitura rasgada, forçada por barreira.
-    await resetWorld(environment, broker, queue)
+    await resetWorld(environment, broker, queues)
     const tornIssued = await issue(services)
     const before = (await groundTruth(environment)).find(
       (entry) => entry.prescriptionId === tornIssued.prescriptionId,
@@ -500,7 +506,7 @@ export async function measurePatientHistory(
     }
 
     // ── FASE C — a amplificação de falha, medida derrubando um serviço.
-    await resetWorld(environment, broker, queue)
+    await resetWorld(environment, broker, queues)
     await issue(services)
     await settle(services)
     const withEverythingUp = await fanOutPatientHistory(
@@ -558,9 +564,9 @@ export async function measurePatientHistory(
         patientId: SUBJECT_PATIENT,
         resetConnectionsRequired: resetReport.connections,
         resetRoles: resetReport.roles,
-        whyTwoConnections:
-          'no single role may touch both schemas, so even cleaning the demonstration database ' +
-          'costs two connections',
+        whyOneConnectionPerSchema:
+          'no role may touch a schema that is not its own, so even cleaning the demonstration ' +
+          'database costs one connection per schema',
         issuedPrescription: issued.prescriptionId,
         forwardPath,
       },
@@ -583,7 +589,7 @@ export async function measurePatientHistory(
     // O banco fica como as migrations o deixaram e a fila fica vazia. Rodar o
     // benchmark não pode ser um ato que muda o estado de quem roda
     // `yarn evidence:denied-join` depois.
-    await resetWorld(environment, broker, queue)
+    await resetWorld(environment, broker, queues)
     await broker.close()
   }
 }

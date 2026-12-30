@@ -18,9 +18,12 @@
 // serviços, e se ele usasse 4010/4020/4021 não poderia rodar enquanto o
 // `docker compose up` estivesse de pé — que é exatamente quando alguém vai
 // querer rodá-lo.
-import { spawn } from 'node:child_process'
 import { join } from 'node:path'
-import { REPOSITORY_ROOT } from '@hospital/persistence'
+import {
+  startServiceProcess,
+  type ServiceHandle,
+  type ServiceSpecification,
+} from '../../scripts/service-process.ts'
 
 export const BENCHMARK_PORTS = {
   ehrHttp: 4910,
@@ -52,31 +55,13 @@ export const BENCHMARK_CLOCK = 'fixed:2026-03-01T09:00:00.000Z'
  */
 export const BENCHMARK_TOPOLOGY_PREFIX = 'benchmark.'
 
-export interface ServiceHandle {
-  readonly name: string
-  readonly baseUrl: string
-  /** Idempotente: parar um serviço já parado não é erro. */
-  stop(): Promise<void>
-}
-
-interface ServiceSpecification {
-  readonly name: string
-  readonly entry: string
-  readonly readyLine: RegExp
-  readonly port: number
-  readonly environment: Readonly<Record<string, string>>
-}
-
 const SERVICES: readonly ServiceSpecification[] = [
   {
     name: 'ehr',
     entry: join('apps', 'ehr', 'src', 'main.ts'),
     readyLine: /^ehr listening: REST \d+$/m,
     port: BENCHMARK_PORTS.ehrHttp,
-    environment: {
-      EHR_HTTP_PORT: String(BENCHMARK_PORTS.ehrHttp),
-      PHARMACY_GRPC_PORT: String(BENCHMARK_PORTS.pharmacyGrpc),
-    },
+    environment: { EHR_HTTP_PORT: String(BENCHMARK_PORTS.ehrHttp) },
   },
   {
     name: 'pharmacy',
@@ -90,67 +75,10 @@ const SERVICES: readonly ServiceSpecification[] = [
   },
 ]
 
-function startOne(specification: ServiceSpecification): Promise<ServiceHandle> {
-  // `stdio: ['ignore','pipe','pipe']` fecha a entrada do filho e abre as duas
-  // saídas: a padrão carrega a linha de prontidão, a de erro carrega o motivo
-  // quando ele morre antes dela.
-  const child = spawn(
-    process.execPath,
-    [
-      '--enable-source-maps',
-      // Caminhos ABSOLUTOS. O `-r` do Node resolve um caminho relativo contra
-      // a pilha de módulos do pré-carregamento, não contra o `cwd` — e um
-      // `tools/swc-register.cjs` relativo falha com MODULE_NOT_FOUND mesmo com
-      // o `cwd` certo.
-      '-r',
-      join(REPOSITORY_ROOT, 'tools', 'swc-register.cjs'),
-      join(REPOSITORY_ROOT, specification.entry),
-    ],
-    {
-      cwd: REPOSITORY_ROOT,
-      env: {
-        ...process.env,
-        ...specification.environment,
-        HOSPITAL_CLOCK: BENCHMARK_CLOCK,
-        HOSPITAL_TOPOLOGY_PREFIX: BENCHMARK_TOPOLOGY_PREFIX,
-      },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    },
-  )
-
-  let stopped = false
-  const errors: string[] = []
-  child.stderr.setEncoding('utf8')
-  child.stderr.on('data', (chunk: string) => errors.push(chunk))
-
-  return new Promise<ServiceHandle>((resolve, reject) => {
-    let output = ''
-    child.stdout.setEncoding('utf8')
-    child.stdout.on('data', (chunk: string) => {
-      output += chunk
-      if (!specification.readyLine.test(output)) return
-      resolve({
-        name: specification.name,
-        baseUrl: `http://127.0.0.1:${specification.port}`,
-        stop: async (): Promise<void> => {
-          if (stopped) return
-          stopped = true
-          await new Promise<void>((done) => {
-            child.once('exit', () => done())
-            child.kill('SIGTERM')
-          })
-        },
-      })
-    })
-    child.once('exit', (code) => {
-      if (stopped) return
-      reject(
-        new Error(
-          `${specification.name} exited with code ${String(code)} before it was ready:\n` +
-            `${errors.join('')}${output}`,
-        ),
-      )
-    })
+function start(specification: ServiceSpecification): Promise<ServiceHandle> {
+  return startServiceProcess(specification, {
+    HOSPITAL_CLOCK: BENCHMARK_CLOCK,
+    HOSPITAL_TOPOLOGY_PREFIX: BENCHMARK_TOPOLOGY_PREFIX,
   })
 }
 
@@ -161,10 +89,11 @@ export interface StartedServices {
 }
 
 export async function startServices(): Promise<StartedServices> {
-  // A Farmácia primeiro: o Prontuário abre o cliente gRPC na subida, e começar
-  // pelo lado que atende evita um primeiro comando contra porta fechada.
-  const pharmacy = await startOne(SERVICES[1] as ServiceSpecification)
-  const ehr = await startOne(SERVICES[0] as ServiceSpecification)
+  // A ordem deixou de importar na Fase 2 — o Prontuário não abre mais cliente
+  // gRPC nenhum na subida, porque ele não conhece a Farmácia —, mas continua
+  // sendo esta por um motivo que não mudou: o lado que atende sobe primeiro.
+  const pharmacy = await start(SERVICES[1] as ServiceSpecification)
+  const ehr = await start(SERVICES[0] as ServiceSpecification)
   return {
     ehr,
     pharmacy,

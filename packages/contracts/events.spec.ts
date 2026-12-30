@@ -1,5 +1,6 @@
-// Os quatro eventos do núcleo transacional, lidos pelo validador que o
-// consumidor da Fase 1 vai usar.
+// Os dez eventos do núcleo transacional, lidos pelo validador que os
+// consumidores usam: os quatro passos para a frente da Fase 1 e os seis que a
+// coreografia da Fase 2 acrescentou.
 //
 // O que está sendo testado não é "o tipo existe" — tipo não existe em runtime.
 // É o PARSER, que é a única coisa entre um corpo JSON vindo do broker e o
@@ -13,9 +14,15 @@ import {
   ContractViolation,
   EVENT_TYPES,
   EXCHANGE,
+  parseDispensationCancelled,
   parseDispensationConfirmed,
+  parseDispensationFailed,
   parsePrescriptionCreated,
   parsePrescriptionFulfilled,
+  parsePrescriptionFulfilmentFailed,
+  parsePrescriptionUnfulfilled,
+  parseReservationReleased,
+  parseStockReservationFailed,
   parseStockReserved,
   routingKeyOf,
 } from './index.ts'
@@ -38,22 +45,25 @@ const CREATED_PAYLOAD = {
   lines: [{ medicationId: 'MED-00001', quantity: 2 }],
 }
 
-describe('the event catalogue is the one phase 1 consumes, and nothing more', () => {
-  it('declares exactly the four forward steps of the happy path', () => {
+describe('the event catalogue is the one the two variants consume, and nothing more', () => {
+  it('declares the four forward steps and the six the choreography needs', () => {
     expect([...EVENT_TYPES]).toEqual([
       'prescription.created',
       'stock.reserved',
       'dispensation.confirmed',
       'prescription.fulfilled',
+      'stock.reservation.failed',
+      'dispensation.failed',
+      'prescription.fulfilment.failed',
+      'dispensation.cancelled',
+      'reservation.released',
+      'prescription.unfulfilled',
+      'saga.compensation.failed',
     ])
   })
 
-  it('has no compensation event: those arrive in phase 2 with the code that emits them', () => {
-    const speculative = [
-      'reservation.released',
-      'dispensation.cancelled',
-      'prescription.unfulfilled',
-    ]
+  it('has no laboratory and no read-model event: those arrive with their consumers', () => {
+    const speculative = ['exam.result.ready', 'patient.history.projected']
     for (const type of speculative) {
       expect(EVENT_TYPES as readonly string[]).not.toContain(type)
     }
@@ -230,5 +240,85 @@ describe('the contract package reads no clock', () => {
     const offending = withoutComments('// occurredAt vem do Clock\nconst t = new Date()\n')
     expect(offending).not.toContain('occurredAt vem do Clock')
     expect(offending).toMatch(/new Date\s*\(\s*\)/)
+  })
+})
+
+describe('the six events of the choreography parse, and refuse what is missing', () => {
+  it('reads the three refusals', () => {
+    expect(
+      parseStockReservationFailed(
+        envelope('stock.reservation.failed', {
+          prescriptionId: 'PRE-00003',
+          reason: 'MED-00003 has 1 unit(s) available and 5 were requested',
+        }),
+      ).payload.prescriptionId,
+    ).toBe('PRE-00003')
+    expect(
+      parseDispensationFailed(
+        envelope('dispensation.failed', {
+          reservationId: 'RSV-00001',
+          prescriptionId: 'PRE-00003',
+          reason: 'injected',
+        }),
+      ).payload.reservationId,
+    ).toBe('RSV-00001')
+    expect(
+      parsePrescriptionFulfilmentFailed(
+        envelope('prescription.fulfilment.failed', {
+          prescriptionId: 'PRE-00003',
+          dispensationId: 'DSP-00001',
+          reason: 'injected',
+        }),
+      ).payload.dispensationId,
+    ).toBe('DSP-00001')
+  })
+
+  it('reads the three compensations', () => {
+    expect(
+      parseDispensationCancelled(
+        envelope('dispensation.cancelled', {
+          dispensationId: 'DSP-00001',
+          reservationId: 'RSV-00001',
+          prescriptionId: 'PRE-00003',
+        }),
+      ).payload.prescriptionId,
+    ).toBe('PRE-00003')
+    expect(
+      parseReservationReleased(
+        envelope('reservation.released', {
+          reservationId: 'RSV-00001',
+          prescriptionId: 'PRE-00003',
+        }),
+      ).payload.reservationId,
+    ).toBe('RSV-00001')
+    expect(
+      parsePrescriptionUnfulfilled(
+        envelope('prescription.unfulfilled', {
+          prescriptionId: 'PRE-00003',
+          reason: 'stock could not be reserved',
+        }),
+      ).payload.reason,
+    ).toBe('stock could not be reserved')
+  })
+
+  it('refuses a compensation event whose subject is missing', () => {
+    // O caso real: uma compensação publicada sem o identificador que ela
+    // desfaz. Aceitá-la faria o consumidor seguinte compensar coisa nenhuma e
+    // marcar a saga como compensada.
+    expect(() =>
+      parseReservationReleased(envelope('reservation.released', { prescriptionId: 'PRE-00003' })),
+    ).toThrow(ContractViolation)
+  })
+
+  it('refuses an envelope whose eventType belongs to another step', () => {
+    expect(() =>
+      parseDispensationCancelled(
+        envelope('reservation.released', {
+          dispensationId: 'DSP-00001',
+          reservationId: 'RSV-00001',
+          prescriptionId: 'PRE-00003',
+        }),
+      ),
+    ).toThrow(/must be "dispensation.cancelled"/)
   })
 })

@@ -1,5 +1,11 @@
 # Passo 5 — Visualização lógica
 
+> **REABERTO NA FASE 2.** Um terceiro processo entrou — `apps/orchestrator`, o
+> mediador, que é o único componente que conhece a sequência dos passos — e um
+> pacote novo, `packages/saga`, carrega os sete passos e as duas fiações deles.
+> O texto abaixo descreve o sistema de dois serviços da Fase 1 e é reescrito
+> junto com o ADR-002. Ele reabre de novo na Fase 4, com o modelo de leitura.
+
 **Situação: pronto — reabre na Fase 4.** O que está descrito aqui são os
 componentes que **existem neste commit** e como eles se ligam. O modelo de
 leitura do CQRS acrescenta um componente e um caminho novos, e quando ele

@@ -21,14 +21,26 @@ import {
 } from '@hospital/contracts'
 import { InvariantViolation, PrescriptionRejected } from '@hospital/domain'
 import type { Clock, IdFactory, JsonResponse, MessagingPump, Route } from '@hospital/messaging'
+import {
+  translateFaultInjectionError,
+  InjectedTransportFault,
+  StepNotOwnedByThisService,
+  StepRefused,
+  type StepName,
+} from '@hospital/saga'
 import type { EhrDatabase } from './database.ts'
 import {
-  ForwardPathStopped,
   MedicationNotInCatalogue,
+  PrescriptionNotPending,
   UnknownPatient,
   UnknownPractitioner,
   UnknownPrescription,
 } from './errors.ts'
+import {
+  markPrescriptionFulfilled,
+  markPrescriptionUnfulfilled,
+  type OutcomeDependencies,
+} from './fulfilment-commands.ts'
 import {
   issuePrescription,
   type IssueDependencies,
@@ -60,10 +72,36 @@ export function translateEhrError(error: unknown): JsonResponse | null {
   if (error instanceof InvariantViolation || error instanceof ContractViolation) {
     return { status: 400, body: { error: { name: error.name, message: error.message } } }
   }
-  if (error instanceof ForwardPathStopped) {
-    return { status: 502, body: { error: { name: error.name, message: error.message } } }
+  if (error instanceof PrescriptionNotPending) {
+    return { status: 409, body: { error: { name: error.name, message: error.message } } }
   }
-  return null
+  if (error instanceof StepRefused || error instanceof StepNotOwnedByThisService) {
+    return { status: 409, body: { error: { name: error.name, message: error.message } } }
+  }
+  if (error instanceof InjectedTransportFault) {
+    // 503 e não 500: é falha de TRANSPORTE, e quem chama precisa saber que
+    // vale tentar de novo. Ver `packages/saga/failure.ts`.
+    return { status: 503, body: { error: { name: error.name, message: error.message } } }
+  }
+  return translateFaultInjectionError(error)
+}
+
+/**
+ * AS ROTAS QUE EXECUTAM PASSO DE SAGA, e qual passo cada uma executa.
+ *
+ * O mapa mora AO LADO das rotas, e não dentro do injetor de falha: o injetor é
+ * genérico e não deve conhecer a superfície REST do Prontuário. Uma rota nova
+ * que executasse passo e não entrasse aqui ficaria fora do alcance da injeção
+ * — e `fault-injection.spec.ts` assere que as três estão cobertas.
+ */
+export const SAGA_STEP_ROUTES: Readonly<Record<string, StepName>> = {
+  'POST /prescriptions': 'CreatePrescription',
+  'POST /prescriptions/:id/fulfilment': 'MarkPrescriptionFulfilled',
+  'POST /prescriptions/:id/unfulfilment': 'MarkPrescriptionUnfulfilled',
+}
+
+export function stepOfEhrRoute(route: { method: string; path: string }): StepName | null {
+  return SAGA_STEP_ROUTES[`${route.method} ${route.path}`] ?? null
 }
 
 /**
@@ -103,17 +141,23 @@ export function parseIssueCommand(raw: unknown): IssuePrescriptionCommand {
           : requireString(reason, `body.lines[${index}].substitutionRefusalReason`),
     }
   })
+  const sagaId = body['sagaId']
   return {
     patientId: requireString(body['patientId'], 'body.patientId'),
     prescriberCrm: requireString(body['prescriberCrm'], 'body.prescriberCrm'),
     issuedOn: requireString(body['issuedOn'], 'body.issuedOn'),
     lines,
+    // Presente só quando quem emite é o mediador. Ver `issue-prescription.ts`.
+    ...(sagaId === undefined || sagaId === null
+      ? {}
+      : { sagaId: requireString(sagaId, 'body.sagaId') }),
   }
 }
 
 export interface EhrRouteDependencies {
   readonly database: Kysely<EhrDatabase>
   readonly issue: IssueDependencies
+  readonly outcomes: OutcomeDependencies
   readonly patientIds: IdFactory
   readonly clock: Clock
   readonly pump: MessagingPump<EhrDatabase>
@@ -181,6 +225,41 @@ export function ehrRoutes(dependencies: EhrRouteDependencies): readonly Route[] 
         status: 200,
         body: await prescriptionOf(database, request.params['id'] ?? ''),
       }),
+    },
+    {
+      // S4, COMO COMANDO. É por aqui que o mediador marca a receita atendida;
+      // na coreografia o MESMO passo chama a mesma função por dentro, pela
+      // porta local. Uma segunda implementação aqui seria a quarta falha deste
+      // projeto — superfície divergindo entre transportes — na pior versão.
+      method: 'POST',
+      path: '/prescriptions/:id/fulfilment',
+      handler: async (request) => {
+        const body = requireObject(request.body, 'body')
+        return {
+          status: 200,
+          body: await markPrescriptionFulfilled(dependencies.outcomes, {
+            sagaId: requireString(body['sagaId'], 'body.sagaId'),
+            prescriptionId: request.params['id'] ?? '',
+            dispensationId: requireString(body['dispensationId'], 'body.dispensationId'),
+          }),
+        }
+      },
+    },
+    {
+      // C1, COMO COMANDO. Idem.
+      method: 'POST',
+      path: '/prescriptions/:id/unfulfilment',
+      handler: async (request) => {
+        const body = requireObject(request.body, 'body')
+        return {
+          status: 200,
+          body: await markPrescriptionUnfulfilled(dependencies.outcomes, {
+            sagaId: requireString(body['sagaId'], 'body.sagaId'),
+            prescriptionId: request.params['id'] ?? '',
+            reason: requireString(body['reason'], 'body.reason'),
+          }),
+        }
+      },
     },
     {
       method: 'POST',

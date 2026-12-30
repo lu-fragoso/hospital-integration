@@ -1,11 +1,10 @@
 // RESERVA E DISPENSAÇÃO — os dois comandos que a Farmácia aceita.
 //
-// São os passos S2 e S3 do `pharmacy.proto`, e NESTA FASE ELES NÃO SÃO UMA
-// SAGA: nada os sequencia com compensação, não há log de saga e não há
-// injeção de falha. Quando o estoque não dá, o comando simplesmente FALHA — e
-// o `InsufficientStock` diz isso com todas as letras, para que nenhum teste de
-// caminho feliz passe por evidência de compensação. A Fase 2 é quem transforma
-// esta falha em compensação.
+// São os passos S2 e S3 da saga de prescrição, e as compensações que os
+// desfazem estão em `compensations.ts`, com a mesma forma. Quando o estoque
+// não dá, o comando FALHA com `InsufficientStock` — e é essa recusa, que é
+// DADO e não injeção, que a Fase 2 transforma em compensação: o seed tem
+// `MED-00003` com uma unidade na prateleira e o cenário pede cinco.
 //
 // ───────────────────────────────────────────────────────────────────────────
 // A FORMA DAS DUAS OPERAÇÕES É A MESMA, e é o padrão que o repositório inteiro
@@ -247,7 +246,10 @@ async function applyDispensation(
     .where('id', '=', command.reservationId)
     .executeTakeFirst()
   if (reservation === undefined) throw new UnknownReservation(command.reservationId)
-  if (reservation.status === 'consumed') {
+  if (reservation.status !== 'held') {
+    // `consumed` é uma reserva já gasta; `released` é uma reserva que a
+    // compensação C2 já soltou, e dispensar depois de soltar entregaria o que
+    // já voltou à prateleira.
     throw new ReservationAlreadyConsumed(command.reservationId)
   }
   if (reservation.saga_id !== command.sagaId) {
@@ -270,6 +272,10 @@ async function applyDispensation(
       saga_id: command.sagaId,
       reservation_id: reservation.id,
       prescription_id: reservation.prescription_id,
+      // Explícito, nunca pelo `DEFAULT` do banco: o estado de uma dispensação
+      // é decisão de quem a confirma. A migration 011 derruba o default logo
+      // depois de usá-lo para preencher as linhas já gravadas.
+      status: 'confirmed',
       recorded_at: recordedAt,
     })
     .execute()

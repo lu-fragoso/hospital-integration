@@ -18,6 +18,7 @@ import { afterAll, describe, expect, it } from 'vitest'
 import { connectAs } from './connection.ts'
 import { localEnvironment, REPOSITORY_ROOT } from './environment.ts'
 import { MIGRATIONS_DIRECTORY } from './migrations-directory.ts'
+import { stripComments } from '../../../scripts/source-scan.ts'
 import {
   resetToSeed,
   SEEDED_PATIENTS,
@@ -109,32 +110,64 @@ describe('the medication with deliberately insufficient stock', () => {
     }
   })
 
-  it('is used by nothing in this phase, because there is no saga to exercise it', () => {
-    // O plano é explícito: o insumo NASCE aqui e é CONSUMIDO na Fase 2. Um
-    // caminho da Fase 1 que o usasse faria uma falha de estoque parecer
-    // compensação, que é a armadilha nº 1 do projeto na sua forma local.
+  it('is CONSUMED by the compensation scenarios, which is what it was seeded for', () => {
+    // A INVERSÃO DO TESTE DA FASE 1. Ele dizia "is used by nothing in this
+    // phase, because there is no saga to exercise it" e asseria uma lista
+    // VAZIA — o plano manda que o insumo nasça na Fase 1 e seja consumido na
+    // Fase 2, e o teste foi escrito para ficar vermelho exatamente aqui.
+    //
+    // A VARREDURA É PELO NOME DA CONSTANTE, não pelo literal, e a diferença
+    // importa: quem consome o insumo importa `INSUFFICIENT_STOCK_MEDICATION`
+    // daqui, de modo que mudar o medicamento num lugar só é impossível. Um
+    // cenário que escrevesse `'MED-00003'` à mão passaria a poder divergir do
+    // seed sem nada ficar vermelho — e o teste abaixo proíbe isso.
+    expect(mentioning('INSUFFICIENT_STOCK_MEDICATION')).toEqual([
+      'e2e/prescription-flow.spec.ts',
+      'packages/saga/compensation',
+    ])
+  })
+
+  it('is never written as a literal outside the seed, so the two cannot diverge', () => {
+    // O literal mora em DOIS lugares e só dois: a migration que o grava e
+    // `seed.ts`, que o exporta. Nenhum caminho de código o escreve à mão.
     expect(mentioning(INSUFFICIENT_STOCK_MEDICATION)).toEqual([])
   })
 
-  it('CONTROL: the same scan DOES find the medication the phase does use', () => {
-    // Sem este controle, a varredura acima passaria verde lendo zero bytes —
-    // um caminho errado, um `readdirSync` que não encontra nada, e o teste
-    // continuaria dizendo "não é usado por ninguém".
+  it('CONTROL: the same scan finds the medication the happy path does use', () => {
+    // Sem este controle, as duas varreduras acima passariam verdes lendo zero
+    // bytes — um caminho errado, um `readdirSync` que não encontra nada, e o
+    // teste continuaria afirmando o que ele quer ouvir.
     expect(mentioning('MED-00001').length).toBeGreaterThan(0)
   })
 })
 
-/** Os caminhos que não podem mencionar o medicamento da Fase 2. */
+/**
+ * Onde o medicamento de estoque insuficiente PODE ser mencionado.
+ *
+ * A lista cobre o caminho da Fase 1 (que não pode citá-lo) e o da Fase 2 (que
+ * tem de citá-lo). A ordem é a do array, e a asserção acima é literal.
+ */
 const PHASE_ONE_SOURCES = [
   'apps/ehr/src',
   'apps/pharmacy/src',
   'benchmark/patient-history',
+  'e2e/prescription-flow.spec.ts',
+  'packages/saga/compensation',
   'scripts/demo-prescription.ts',
 ] as const
 
+/**
+ * Onde o texto aparece, LIDO SEM OS COMENTÁRIOS.
+ *
+ * Tirar os comentários é o que faz a varredura responder sobre CÓDIGO. Os
+ * arquivos da saga explicam, por extenso, que `MED-00003` tem uma unidade na
+ * prateleira — e uma varredura que lesse a explicação diria que o literal está
+ * escrito à mão no código, que é o contrário do que ela quer dizer. A mesma
+ * função é usada pelo guarda de relógio e pelo do injetor de falha.
+ */
 function mentioning(needle: string): readonly string[] {
   return PHASE_ONE_SOURCES.filter((source) =>
-    readAllText(join(REPOSITORY_ROOT, source)).includes(needle),
+    stripComments(readAllText(join(REPOSITORY_ROOT, source))).includes(needle),
   )
 }
 
@@ -192,12 +225,15 @@ describe('resetToSeed puts the database back where the migrations left it', () =
     await resetToSeed(environment)
   })
 
-  it('needs two connections, with two roles, because no role reaches both schemas', async () => {
-    // Não é trivialidade: é a evidência da §7.3 aparecendo até na faxina. O
-    // benchmark grava este número no `results.json`.
+  it('needs three connections, with three roles, because no role reaches two schemas', async () => {
+    // Não é trivialidade: é a evidência da §7.3 aparecendo até na faxina, e o
+    // número SUBIU na Fase 2 porque o sistema ganhou um schema — o do
+    // mediador. Cada fronteira nova é mais uma conexão em tudo o que precisa
+    // atravessar o sistema inteiro. O benchmark grava este número no
+    // `results.json`.
     const report = await resetToSeed(environment)
-    expect(report.connections).toBe(2)
-    expect(report.roles).toEqual(['ehr_app', 'pharmacy_app'])
+    expect(report.connections).toBe(3)
+    expect(report.roles).toEqual(['ehr_app', 'pharmacy_app', 'saga_app'])
   })
 
   it('removes what was created and keeps what the migration seeded', async () => {

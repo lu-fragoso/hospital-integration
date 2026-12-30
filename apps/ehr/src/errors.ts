@@ -39,27 +39,26 @@ export class UnknownPrescription extends Error {
 }
 
 /**
- * A Farmácia respondeu, e respondeu recusando.
+ * O desfecho da receita foi pedido e ela não está `pending`.
  *
- * NÃO É COMPENSAÇÃO. Nesta fase o caminho para a frente simplesmente para, a
- * prescrição fica `pending`, e nada desfaz nada — é a Fase 2 que transforma
- * esta parada em compensação. O nome diz isso para que nenhum teste de caminho
- * feliz passe por evidência de saga.
+ * Duas causas possíveis, e elas aparecem na mensagem porque significam coisas
+ * diferentes: a receita já tem um desfecho (uma mensagem atrasada chegando
+ * depois do fim da saga), ou a correlação não é a dela (um comando de outra
+ * saga pedindo um desfecho desta). As duas são recusas de REGRA, não de
+ * infraestrutura — tentar de novo dá o mesmo resultado, e por isso a saga não
+ * tenta.
  */
-export class ForwardPathStopped extends Error {
+export class PrescriptionNotPending extends Error {
   constructor(
     readonly prescriptionId: string,
-    readonly step: string,
-    // `reason` e não `cause`: `Error` já tem um membro `cause`, e uma
-    // propriedade de parâmetro com esse nome o sobrescreveria. O TypeScript
-    // recusa, e com razão — o `cause` de `Error` é uma CAUSA ENCADEADA, outro
-    // erro, e não um texto.
-    readonly reason: string,
+    readonly status: string,
+    readonly ownSagaId: string,
+    readonly commandSagaId: string,
   ) {
     super(
-      `the forward path of ${prescriptionId} stopped at ${step}: ${reason}. Nothing compensates ` +
-        'in this phase — the prescription stays pending.',
+      `${prescriptionId} is ${status} and belongs to saga ${ownSagaId}; the command carries ` +
+        `${commandSagaId}. Only a pending prescription of the same saga takes an outcome.`,
     )
-    this.name = 'ForwardPathStopped'
+    this.name = 'PrescriptionNotPending'
   }
 }

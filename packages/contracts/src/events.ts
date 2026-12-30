@@ -8,13 +8,33 @@
 //   S3 DispensationConfirmed   (pharmacy)
 //   S4 PrescriptionFulfilled   (ehr)
 //
-// O QUE NÃO ESTÁ AQUI, E A AUSÊNCIA É A DECISÃO: os eventos de compensação
-// (`ReservationReleased`, `DispensationCancelled`, `PrescriptionUnfulfilled`),
-// os eventos de laboratório e os de modelo de leitura. Eles pertencem às Fases
-// 2, 3 e 4, e escrevê-los agora seria desenhar o contrato de um consumidor que
-// não existe para revisá-lo quando ele existir. O ganho que a §7.7 atribui ao
-// monorepo — mudar o contrato e os consumidores no mesmo commit — é exatamente
-// o que torna a antecipação desnecessária.
+// E OS SEIS DA FASE 2, que são o que faz a COREOGRAFIA existir: três recusas
+// e três compensações.
+//
+//   stock.reservation.failed       (pharmacy)  S2 recusou
+//   dispensation.failed            (pharmacy)  S3 recusou
+//   prescription.fulfilment.failed (ehr)       S4 recusou
+//   dispensation.cancelled         (pharmacy)  C3 executou
+//   reservation.released           (pharmacy)  C2 executou
+//   prescription.unfulfilled       (ehr)       C1 executou — e é por ele que o
+//                                              prescritor é notificado
+//
+// E UM DÉCIMO PRIMEIRO QUE NÃO É EVENTO DE NEGÓCIO: `saga.compensation.failed`.
+// Ele é o único que nunca é publicado no exchange de eventos — ele vai para a
+// DEAD-LETTER EXCHANGE, e existe porque o caso "a própria compensação falha" é
+// o único em que o sistema não se resolve sozinho. A partir dele a resolução é
+// INTERVENÇÃO HUMANA, e o README diz isso com estas palavras.
+//
+// NENHUM DESTES EVENTOS CARREGA A SEQUÊNCIA. Cada um diz o que ACONTECEU, e
+// quem reage a ele decide sozinho o que fazer. É essa a diferença entre a
+// coreografia e a orquestração deste repositório: na orquestração a ordem está
+// em `packages/saga/orchestration/sequence.ts`, e uma regra de
+// `dependency-cruiser` proíbe qualquer serviço de importá-la.
+//
+// OS EVENTOS DE LABORATÓRIO E DE MODELO DE LEITURA continuam ausentes, pela
+// razão de sempre: contrato de consumidor que não existe é especulação, e o
+// ganho que a §7.7 atribui ao monorepo — mudar o contrato e os consumidores no
+// mesmo commit — é o que torna a antecipação desnecessária.
 //
 // AS ROUTING KEYS são declaradas aqui junto com o tipo porque são a mesma
 // decisão: o binding da fila e o `eventType` do envelope têm de concordar, e
@@ -33,6 +53,13 @@ export const EVENT_TYPES = [
   'stock.reserved',
   'dispensation.confirmed',
   'prescription.fulfilled',
+  'stock.reservation.failed',
+  'dispensation.failed',
+  'prescription.fulfilment.failed',
+  'dispensation.cancelled',
+  'reservation.released',
+  'prescription.unfulfilled',
+  'saga.compensation.failed',
 ] as const
 
 export type EventType = (typeof EVENT_TYPES)[number]
@@ -138,5 +165,132 @@ export function parsePrescriptionFulfilled(
   return parseEnvelope(raw, 'prescription.fulfilled', (payload) => ({
     prescriptionId: requireString(payload['prescriptionId'], 'payload.prescriptionId'),
     dispensationId: requireString(payload['dispensationId'], 'payload.dispensationId'),
+  }))
+}
+
+// ───────────────────────────────────────────────────────────────────────────
+// OS SEIS EVENTOS DA FASE 2.
+//
+// `reason` é TEXTO LIVRE em todos eles e isso é deliberado: ele é diagnóstico
+// para quem lê o log de saga, nunca entrada de decisão. Nenhum consumidor
+// ramifica sobre o conteúdo dele — quem ramifica sobre texto de erro acopla o
+// consumidor à redação de quem falhou, que é a mesma falha de "comparar
+// mensagem em vez de código" que `apps/pharmacy/src/errors.ts` já evita.
+
+export interface StockReservationFailed {
+  readonly prescriptionId: string
+  readonly reason: string
+}
+
+export interface DispensationFailed {
+  readonly reservationId: string
+  readonly prescriptionId: string
+  readonly reason: string
+}
+
+export interface PrescriptionFulfilmentFailed {
+  readonly prescriptionId: string
+  readonly dispensationId: string
+  readonly reason: string
+}
+
+export interface DispensationCancelled {
+  readonly dispensationId: string
+  readonly reservationId: string
+  readonly prescriptionId: string
+}
+
+export interface ReservationReleased {
+  readonly reservationId: string
+  readonly prescriptionId: string
+}
+
+export interface PrescriptionUnfulfilled {
+  readonly prescriptionId: string
+  readonly reason: string
+}
+
+export function parseStockReservationFailed(
+  raw: unknown,
+): EventEnvelope<'stock.reservation.failed', StockReservationFailed> {
+  return parseEnvelope(raw, 'stock.reservation.failed', (payload) => ({
+    prescriptionId: requireString(payload['prescriptionId'], 'payload.prescriptionId'),
+    reason: requireString(payload['reason'], 'payload.reason'),
+  }))
+}
+
+export function parseDispensationFailed(
+  raw: unknown,
+): EventEnvelope<'dispensation.failed', DispensationFailed> {
+  return parseEnvelope(raw, 'dispensation.failed', (payload) => ({
+    reservationId: requireString(payload['reservationId'], 'payload.reservationId'),
+    prescriptionId: requireString(payload['prescriptionId'], 'payload.prescriptionId'),
+    reason: requireString(payload['reason'], 'payload.reason'),
+  }))
+}
+
+export function parsePrescriptionFulfilmentFailed(
+  raw: unknown,
+): EventEnvelope<'prescription.fulfilment.failed', PrescriptionFulfilmentFailed> {
+  return parseEnvelope(raw, 'prescription.fulfilment.failed', (payload) => ({
+    prescriptionId: requireString(payload['prescriptionId'], 'payload.prescriptionId'),
+    dispensationId: requireString(payload['dispensationId'], 'payload.dispensationId'),
+    reason: requireString(payload['reason'], 'payload.reason'),
+  }))
+}
+
+export function parseDispensationCancelled(
+  raw: unknown,
+): EventEnvelope<'dispensation.cancelled', DispensationCancelled> {
+  return parseEnvelope(raw, 'dispensation.cancelled', (payload) => ({
+    dispensationId: requireString(payload['dispensationId'], 'payload.dispensationId'),
+    reservationId: requireString(payload['reservationId'], 'payload.reservationId'),
+    prescriptionId: requireString(payload['prescriptionId'], 'payload.prescriptionId'),
+  }))
+}
+
+export function parseReservationReleased(
+  raw: unknown,
+): EventEnvelope<'reservation.released', ReservationReleased> {
+  return parseEnvelope(raw, 'reservation.released', (payload) => ({
+    reservationId: requireString(payload['reservationId'], 'payload.reservationId'),
+    prescriptionId: requireString(payload['prescriptionId'], 'payload.prescriptionId'),
+  }))
+}
+
+export function parsePrescriptionUnfulfilled(
+  raw: unknown,
+): EventEnvelope<'prescription.unfulfilled', PrescriptionUnfulfilled> {
+  return parseEnvelope(raw, 'prescription.unfulfilled', (payload) => ({
+    prescriptionId: requireString(payload['prescriptionId'], 'payload.prescriptionId'),
+    reason: requireString(payload['reason'], 'payload.reason'),
+  }))
+}
+
+/**
+ * O registro que o MEDIADOR manda para a dead-letter exchange quando esgota as
+ * tentativas de uma compensação.
+ *
+ * Por que ele existe só na orquestração: na coreografia a compensação É uma
+ * mensagem, e o que vai para a DLQ é a própria mensagem, recusada com
+ * `requeue: false` e roteada pelo broker. O mediador não tem mensagem — ele
+ * chama por gRPC e por HTTP —, então o que ele manda para o mesmo destino é
+ * este registro. Os dois caminhos terminam na MESMA fila, que é o que torna
+ * "onde eu procuro uma saga presa" uma pergunta com uma resposta só.
+ */
+export interface SagaCompensationFailed {
+  readonly step: string
+  /** Quantas tentativas foram feitas. Contagem, nunca tempo. */
+  readonly attempts: number
+  readonly reason: string
+}
+
+export function parseSagaCompensationFailed(
+  raw: unknown,
+): EventEnvelope<'saga.compensation.failed', SagaCompensationFailed> {
+  return parseEnvelope(raw, 'saga.compensation.failed', (payload) => ({
+    step: requireString(payload['step'], 'payload.step'),
+    attempts: requireNonNegativeInteger(payload['attempts'], 'payload.attempts'),
+    reason: requireString(payload['reason'], 'payload.reason'),
   }))
 }

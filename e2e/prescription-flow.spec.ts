@@ -16,7 +16,14 @@
 // chamado explicitamente, e o laço para quando os dois serviços dizem que não
 // têm mais o que fazer.
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { connectAs, localEnvironment, resetToSeed } from '@hospital/persistence'
+import {
+  connectAs,
+  localEnvironment,
+  resetToSeed,
+  INSUFFICIENT_STOCK_DEMAND,
+  INSUFFICIENT_STOCK_MEDICATION,
+  INSUFFICIENT_STOCK_ON_HAND,
+} from '@hospital/persistence'
 import { brokerUrlFromEnvironment, BrokerSession } from '@hospital/messaging'
 import {
   BENCHMARK_TOPOLOGY_PREFIX,
@@ -27,14 +34,21 @@ import {
 const environment = localEnvironment()
 
 /**
- * A fila que o Prontuário filho declara.
+ * As DUAS filas que os processos filhos declaram — uma por serviço.
  *
- * O nome é montado aqui a partir do prefixo em vez de importado de
- * `@hospital/ehr`: este arquivo não importa serviço nenhum, de propósito. Se
- * o nome base mudar, `apps/ehr/src/service.ts` e esta linha discordam, e o
- * teste de drenagem abaixo fica vermelho — que é o lugar certo para descobrir.
+ * Era uma só na Fase 1, no Prontuário, e por ela passava a sequência inteira.
+ * A Fase 2 tirou a sequência de dentro do serviço: cada um passou a ter a fila
+ * das reações DELE.
+ *
+ * Os nomes são montados aqui a partir do prefixo em vez de importados dos
+ * serviços: este arquivo não importa serviço nenhum, de propósito. Se um nome
+ * base mudar, a raiz de composição e esta linha discordam, e a drenagem abaixo
+ * fica vermelha — que é o lugar certo para descobrir.
  */
-const QUEUE = `${BENCHMARK_TOPOLOGY_PREFIX}ehr.prescription-flow`
+const QUEUES = [
+  `${BENCHMARK_TOPOLOGY_PREFIX}ehr.saga-reactions`,
+  `${BENCHMARK_TOPOLOGY_PREFIX}pharmacy.saga-reactions`,
+]
 
 let services: StartedServices
 let broker: BrokerSession
@@ -56,6 +70,7 @@ interface PumpBody {
   readonly published: readonly string[]
   readonly handled: readonly string[]
   readonly failed: readonly { readonly messageId: string; readonly reason: string }[]
+  readonly deadLettered: readonly string[]
 }
 
 async function call(method: string, url: string, body?: unknown): Promise<{ status: number; body: unknown }> {
@@ -75,21 +90,29 @@ async function pump(baseUrl: string): Promise<PumpBody> {
 }
 
 /** Bombeia os dois até nenhum ter trabalho. Termina por exaustão, nunca por espera. */
-async function settle(): Promise<{ drives: number; published: string[]; handled: string[] }> {
+async function settle(): Promise<{
+  drives: number
+  published: string[]
+  handled: string[]
+  failed: { messageId: string; reason: string }[]
+}> {
   const published: string[] = []
   const handled: string[] = []
-  for (let drive = 1; drive <= 8; drive += 1) {
+  const failed: { messageId: string; reason: string }[] = []
+  for (let drive = 1; drive <= 16; drive += 1) {
     const ehr = await pump(services.ehr.baseUrl)
     const pharmacy = await pump(services.pharmacy.baseUrl)
-    expect([...ehr.failed, ...pharmacy.failed]).toEqual([])
     published.push(...ehr.published, ...pharmacy.published)
     handled.push(...ehr.handled, ...pharmacy.handled)
-    if (
-      ehr.published.length + ehr.handled.length + pharmacy.published.length + pharmacy.handled.length ===
-      0
-    ) {
-      return { drives: drive, published, handled }
-    }
+    failed.push(...ehr.failed, ...pharmacy.failed)
+    const moved =
+      ehr.published.length +
+      ehr.handled.length +
+      ehr.failed.length +
+      pharmacy.published.length +
+      pharmacy.handled.length +
+      pharmacy.failed.length
+    if (moved === 0) return { drives: drive, published, handled, failed }
   }
   throw new Error('the two services never settled')
 }
@@ -101,13 +124,13 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await services.stopAll()
-  await broker.purge(QUEUE)
+  for (const queue of QUEUES) await broker.purge(queue)
   await broker.close()
   await resetToSeed(environment)
 })
 
 beforeEach(async () => {
-  await broker.purge(QUEUE)
+  for (const queue of QUEUES) await broker.purge(queue)
   await resetToSeed(environment)
 })
 
@@ -134,13 +157,18 @@ describe('a prescription crossing two processes', () => {
     expect(noDispensation.body).toEqual({ dispensations: [] })
 
     const trace = await settle()
+    // OS QUATRO EVENTOS, e agora os TRÊS PRIMEIROS SÃO CONSUMIDOS: a Farmácia
+    // reage a `prescription.created` e ao próprio `stock.reserved`, e o
+    // Prontuário reage a `dispensation.confirmed`. Na Fase 1 era o Prontuário
+    // que consumia o próprio evento e emitia os dois comandos da Farmácia em
+    // sequência — a ordem morava dentro dele.
     expect(trace.published).toEqual([
       'EVT-EHR-00001',
       'EVT-PHA-00001',
       'EVT-PHA-00002',
       'EVT-EHR-00002',
     ])
-    expect(trace.handled).toEqual(['EVT-EHR-00001', 'EVT-PHA-00002'])
+    expect(trace.handled).toEqual(['EVT-EHR-00001', 'EVT-PHA-00001', 'EVT-PHA-00002'])
 
     const afterPump = await call('GET', `${services.ehr.baseUrl}/prescriptions/PRE-00003`)
     expect(afterPump.body).toMatchObject({
@@ -261,56 +289,122 @@ describe('a prescription crossing two processes', () => {
   })
 })
 
-describe('what this phase does NOT have', () => {
-  it('has no compensation: a reservation left held stays held forever', async () => {
-    // O BURACO QUE A FASE 2 FECHA, EXERCIDO em vez de descrito.
+describe('what phase 1 did NOT have, and phase 2 does', () => {
+  it('releases what a failed step promised, instead of leaving it held forever', async () => {
+    // ESTE TESTE É A INVERSÃO DO DA FASE 1, e ele foi escrito lá para ser
+    // invertido aqui. O nome de lá dizia, com estas palavras: "a reservation
+    // left held stays held forever", e o que ele asseria era que NADA desfazia
+    // o estado intermediário — porque não havia compensação.
     //
-    // O estado intermediário é construído à mão — estoque prometido, nenhuma
-    // dispensação — porque esta fase não tem como PRODUZI-LO: não há injeção
-    // de falha, e o caminho para a frente emite os dois comandos em sequência.
-    // Construído o estado, o sistema inteiro é bombeado até se assentar, e a
-    // asserção é que NADA o desfez.
+    // O QUE MUDOU é que agora a falha é PRODUZIDA pelo próprio domínio, em vez
+    // de o estado intermediário ser montado à mão: `MED-00003` tem uma unidade
+    // na prateleira e o pedido quer cinco. A Farmácia recusa, publica a
+    // recusa, o Prontuário compensa, e a receita termina `unfulfilled`.
     //
-    // Note o que este teste NÃO é: não é um teste de compensação. Ele é a
-    // prova de que ela não existe, que é a afirmação que esta fase faz.
+    // A compensação com falha INJETADA no limite de transporte, e a do
+    // mediador, estão em `packages/saga/compensation/` — este arquivo sobe só
+    // os dois serviços e não liga o injetor.
+    const created = await call('POST', `${services.ehr.baseUrl}/prescriptions`, {
+      ...PRESCRIPTION,
+      lines: [
+        {
+          medicationId: INSUFFICIENT_STOCK_MEDICATION,
+          quantity: INSUFFICIENT_STOCK_DEMAND,
+          dosage: { amount: 500, unit: 'mg', frequencyPerDay: 2, durationDays: 7 },
+        },
+      ],
+    })
+    expect(created.status).toBe(201)
+    const sagaId = (created.body as { sagaId: string }).sagaId
+
+    const trace = await settle()
+    expect(trace.failed).toEqual([])
+
     const pharmacy = await connectAs('pharmacy_app', environment)
     try {
-      await pharmacy.query(
-        `INSERT INTO pharmacy.reservations (id, saga_id, prescription_id, status, recorded_at)
-         VALUES ('RSV-09999', 'SAGA-09999', 'PRE-00001', 'held', '2026-03-01T09:00:00.000Z')`,
+      // A reserva NUNCA chega a existir neste cenário: S2 recusa por regra e a
+      // transação cai inteira. O que a compensação desfaz é S1.
+      const reservations = await pharmacy.query<{ id: string }>(
+        'SELECT id FROM pharmacy.reservations WHERE saga_id = $1',
+        [sagaId],
       )
-      await pharmacy.query(
-        `INSERT INTO pharmacy.reservation_items (reservation_id, medication_id, quantity)
-         VALUES ('RSV-09999', 'MED-00001', 5)`,
+      expect(reservations.rows).toEqual([])
+      const stock = await pharmacy.query<{ quantity: number; reserved: number }>(
+        'SELECT quantity, reserved FROM pharmacy.stock_items WHERE medication_id = $1',
+        [INSUFFICIENT_STOCK_MEDICATION],
       )
-      await pharmacy.query(
-        "UPDATE pharmacy.stock_items SET reserved = reserved + 5 WHERE medication_id = 'MED-00001'",
-      )
-
-      await settle()
-
-      const held = await pharmacy.query<{ status: string; reserved: number }>(
-        `SELECT r.status, s.reserved
-           FROM pharmacy.reservations r
-           JOIN pharmacy.stock_items s ON s.medication_id = 'MED-00001'
-          WHERE r.id = 'RSV-09999'`,
-      )
-      expect(held.rows[0]).toEqual({ status: 'held', reserved: 5 })
+      // VALOR LITERAL, nunca `> 0`: o estoque é EXATAMENTE o de antes da saga.
+      expect(stock.rows[0]).toEqual({ quantity: INSUFFICIENT_STOCK_ON_HAND, reserved: 0 })
     } finally {
       await pharmacy.end()
     }
+
+    const ehr = await connectAs('ehr_app', environment)
+    try {
+      const prescription = await ehr.query<{ status: string }>(
+        'SELECT status FROM ehr.prescriptions WHERE saga_id = $1',
+        [sagaId],
+      )
+      expect(prescription.rows[0]?.status).toBe('unfulfilled')
+      // E O PRESCRITOR FOI NOTIFICADO — que neste repositório significa uma
+      // coisa só, dita com estas palavras no README: o evento
+      // `prescription.unfulfilled` foi publicado. Nada aqui verifica que
+      // alguém o leu.
+      const published = await ehr.query<{ event_type: string }>(
+        `SELECT event_type FROM ehr.outbox
+          WHERE correlation_id = $1 AND event_type = 'prescription.unfulfilled'`,
+        [sagaId],
+      )
+      expect(published.rows).toHaveLength(1)
+    } finally {
+      await ehr.end()
+    }
   })
 
-  it('has no saga log: there is no table that says where a flow stopped', async () => {
+  it('has a saga log: there are tables that say where a flow stopped', async () => {
+    // A OUTRA INVERSÃO. A Fase 1 asseria que NENHUMA tabela com `saga` no nome
+    // existia nos dois schemas. Agora existem três — uma por schema —, e a
+    // terceira é a do mediador, que nenhum dos dois roles de serviço alcança.
     const admin = await connectAs('admin', environment)
     try {
-      const tables = await admin.query<{ table_name: string }>(
-        `SELECT table_name FROM information_schema.tables
-          WHERE table_schema IN ('ehr', 'pharmacy') AND table_name LIKE '%saga%'`,
+      const tables = await admin.query<{ table_schema: string; table_name: string }>(
+        `SELECT table_schema, table_name FROM information_schema.tables
+          WHERE table_schema IN ('ehr', 'pharmacy', 'saga') AND table_name LIKE '%saga%'
+          ORDER BY table_schema`,
       )
-      expect(tables.rows).toEqual([])
+      expect(tables.rows).toEqual([
+        { table_schema: 'ehr', table_name: 'saga_log' },
+        { table_schema: 'pharmacy', table_name: 'saga_log' },
+        { table_schema: 'saga', table_name: 'saga_log' },
+      ])
     } finally {
       await admin.end()
+    }
+  })
+
+  it('writes the choreographed log in two fragments that no role reads together', async () => {
+    await call('POST', `${services.ehr.baseUrl}/prescriptions`, PRESCRIPTION)
+    await settle()
+
+    const ehr = await connectAs('ehr_app', environment)
+    try {
+      const own = await ehr.query<{ step: string }>(
+        `SELECT step FROM ehr.saga_log WHERE outcome = 'completed' ORDER BY sequence`,
+      )
+      expect(own.rows.map((row) => row.step)).toEqual([
+        'CreatePrescription',
+        'MarkPrescriptionFulfilled',
+      ])
+      // O OUTRO FRAGMENTO EXISTE E ELE NÃO O ALCANÇA. Reconstruir a saga
+      // coreografada custa duas conexões, com dois roles — é esse o custo que
+      // a §7.2 manda contar, e ele é o mesmo `42501` da §7.3.
+      const denied = await ehr
+        .query('SELECT step FROM pharmacy.saga_log')
+        .then(() => null)
+        .catch((error: unknown) => error)
+      expect((denied as { code?: string }).code).toBe('42501')
+    } finally {
+      await ehr.end()
     }
   })
 })

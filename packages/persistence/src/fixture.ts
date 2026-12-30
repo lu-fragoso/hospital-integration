@@ -7,12 +7,18 @@
 // implementações dela seriam dois estados iniciais.
 //
 // ───────────────────────────────────────────────────────────────────────────
-// SÃO DUAS CONEXÕES, COM DOIS ROLES, E ISSO É PARTE DA EVIDÊNCIA DA §7.3.
+// SÃO TRÊS CONEXÕES, COM TRÊS ROLES, E ISSO É PARTE DA EVIDÊNCIA DA §7.3.
 //
-// Não existe conexão que limpe os dois schemas: `ehr_app` não alcança
-// `pharmacy` e `pharmacy_app` não alcança `ehr`. Até a FAXINA do banco de
-// demonstração custa duas conexões — e o benchmark grava esse número no
-// `results.json` por isso.
+// Não existe conexão que limpe os três schemas: `ehr_app` não alcança
+// `pharmacy`, `pharmacy_app` não alcança `ehr`, e `saga_app` — o role do
+// mediador, que a Fase 2 trouxe — não alcança nenhum dos dois. Até a FAXINA do
+// banco de demonstração custa uma conexão por schema, e o benchmark grava esse
+// número no `results.json` por isso.
+//
+// Eram DUAS na Fase 1. O número subiu porque o sistema ganhou um schema, não
+// porque a faxina ficou mais cara — e é exatamente esse o custo que a §7.3
+// manda publicar: cada fronteira nova é mais uma conexão em tudo o que precisa
+// atravessar o sistema inteiro.
 //
 // ───────────────────────────────────────────────────────────────────────────
 // O QUE ELE APAGA E O QUE ELE NÃO APAGA.
@@ -50,7 +56,7 @@ export const SEEDED_STOCK = [
 ] as const
 
 export interface ResetReport {
-  /** Quantas conexões foram precisas. É dois, e o motivo está no topo deste arquivo. */
+  /** Quantas conexões foram precisas. É três, e o motivo está no topo deste arquivo. */
   readonly connections: number
   readonly roles: readonly string[]
 }
@@ -77,6 +83,8 @@ export async function resetToSeed(environment: Environment): Promise<ResetReport
     )
     await ehr.query('DELETE FROM ehr.outbox')
     await ehr.query('DELETE FROM ehr.inbox')
+    await ehr.query('DELETE FROM ehr.saga_log')
+    await ehr.query('ALTER TABLE ehr.saga_log ALTER COLUMN sequence RESTART WITH 1')
     // A coluna `sequence` do outbox é uma IDENTITY, e apagar as linhas não a
     // rebobina. Deixá-la correr não mudaria nenhum artefato — `sequence` não
     // entra em `results.json` —, mas deixaria o benchmark medindo um banco
@@ -110,6 +118,8 @@ export async function resetToSeed(environment: Environment): Promise<ResetReport
     await pharmacy.query('DELETE FROM pharmacy.reservations')
     await pharmacy.query('DELETE FROM pharmacy.outbox')
     await pharmacy.query('DELETE FROM pharmacy.inbox')
+    await pharmacy.query('DELETE FROM pharmacy.saga_log')
+    await pharmacy.query('ALTER TABLE pharmacy.saga_log ALTER COLUMN sequence RESTART WITH 1')
     await pharmacy.query('ALTER TABLE pharmacy.outbox ALTER COLUMN sequence RESTART WITH 1')
     for (const item of SEEDED_STOCK) {
       await pharmacy.query(
@@ -130,5 +140,27 @@ export async function resetToSeed(environment: Environment): Promise<ResetReport
     await pharmacy.end()
   }
 
-  return { connections: 2, roles: ['ehr_app', 'pharmacy_app'] }
+  // O SCHEMA DO MEDIADOR. Ele não tem seed nenhum para restaurar — nasce
+  // vazio e volta a vazio —, e mesmo assim precisa da sua própria conexão:
+  // nenhum dos dois roles acima o alcança. É a fronteira aparecendo na faxina.
+  const saga = await connectAs('saga_app', environment)
+  try {
+    await saga.query('BEGIN')
+    await saga.query('DELETE FROM saga.saga_log')
+    await saga.query('ALTER TABLE saga.saga_log ALTER COLUMN sequence RESTART WITH 1')
+    await saga.query('DELETE FROM saga.outbox')
+    await saga.query('ALTER TABLE saga.outbox ALTER COLUMN sequence RESTART WITH 1')
+    await saga.query(
+      `SELECT setval('saga.saga_number', 1, false),
+              setval('saga.event_number', 1, false)`,
+    )
+    await saga.query('COMMIT')
+  } catch (error) {
+    await saga.query('ROLLBACK').catch(() => undefined)
+    throw error
+  } finally {
+    await saga.end()
+  }
+
+  return { connections: 3, roles: ['ehr_app', 'pharmacy_app', 'saga_app'] }
 }
