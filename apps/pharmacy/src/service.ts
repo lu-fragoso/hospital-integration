@@ -6,11 +6,16 @@
 // relógio e os identificadores substituíveis sem tocar na lógica, e é a
 // condição para o benchmark da §7.3 regenerar byte a byte.
 //
-// O SERVIÇO NÃO TEM CONSUMIDOR DE FILA NESTA FASE, e a ausência é decisão:
-// a Farmácia recebe COMANDO por gRPC e PUBLICA eventos; ela não reage a
-// evento de ninguém. Declarar uma fila para ela agora seria declarar um
-// assinante que não existe. O inbox dela, esse sim, é usado — pela
-// idempotência dos dois comandos, que é o que o próprio `.proto` promete.
+// AGORA A FARMÁCIA TEM FILA, e é a Fase 2 que a trouxe. Ela continua
+// recebendo COMANDO por gRPC — é assim que o mediador a conduz — e passou a
+// REAGIR A EVENTO, que é como ela participa da coreografia. As duas coisas
+// convivem no mesmo processo de propósito: é o que torna as duas variantes
+// comparáveis sem recompilar nada, e o consumidor ignora as sagas orquestradas
+// olhando o prefixo do identificador.
+//
+// A FILA É DECLARADA COM DEAD-LETTER EXCHANGE. É o que faz uma compensação
+// que o consumidor recusa sem requeue ser ROTEADA PELO BROKER para a DLQ em
+// vez de descartada — e é por isso que o plano escolheu RabbitMQ.
 import type { Server } from 'node:http'
 import type * as grpc from '@grpc/grpc-js'
 import {
@@ -23,9 +28,22 @@ import {
   BrokerSession,
   MessagingPump,
   OutboxRelay,
+  QueueConsumer,
   SequenceIdFactory,
   type Clock,
 } from '@hospital/messaging'
+import {
+  directInvocation,
+  faultInjectingStepInvocation,
+  faultInjectionEnabledIn,
+  faultInjectionRoutes,
+  pharmacyLocalPorts,
+  reactedEvents,
+  sagaReactionHandler,
+  FaultPlan,
+  PHARMACY_REACTIONS,
+  type StepInvocation,
+} from '@hospital/saga'
 import type { Environment } from '@hospital/persistence'
 import type { Kysely } from 'kysely'
 import type { Pool } from 'pg'
@@ -33,6 +51,8 @@ import { openPharmacyDatabase, type PharmacyDatabase } from './database.ts'
 import { pharmacyRoutes, translatePharmacyError } from './http-server.ts'
 import { createPharmacyGrpcServer, startGrpcServer, stopGrpcServer } from './grpc-server.ts'
 import type { FulfilmentDependencies } from './fulfilment.ts'
+import { pharmacySagaPort } from './saga-port.ts'
+import { pharmacySagaQueue, PHARMACY_SAGA_CONSUMER } from './saga-reactions.ts'
 
 export interface PharmacyPorts {
   readonly http: number
@@ -58,6 +78,7 @@ function port(environment: Environment, variable: string): number {
 export interface StartedPharmacy {
   readonly httpPort: number
   readonly grpcPort: number
+  readonly queue: string
   readonly database: Kysely<PharmacyDatabase>
   readonly dependencies: FulfilmentDependencies
   readonly pump: MessagingPump<PharmacyDatabase>
@@ -78,6 +99,13 @@ export async function startPharmacy(
     topologyPrefixOf(environment),
   )
   await broker.declareExchange()
+  await broker.declareDeadLetter()
+  const queue = pharmacySagaQueue(environment)
+  await broker.declareQueue({
+    queue,
+    routingKeys: reactedEvents(PHARMACY_REACTIONS),
+    deadLetter: true,
+  })
 
   const dependencies: FulfilmentDependencies = {
     database: connection.database,
@@ -87,14 +115,38 @@ export async function startPharmacy(
     eventIds: new SequenceIdFactory('event_number', 'EVT-PHA-', 5),
   }
 
-  const relay = new OutboxRelay(connection.database, broker.publisher(), clock)
-  const pump = new MessagingPump(relay, [])
+  // O PLANO DE INJEÇÃO DE FALHA DESTE PROCESSO. Um só, consultado por DOIS
+  // limites de transporte: o interceptor do servidor gRPC (como o mediador
+  // chega aqui) e o middleware do consumidor AMQP (como a coreografia chega
+  // aqui). Um plano por limite seria dois lugares para registrar a mesma
+  // falha, e um cenário acabaria registrando no errado.
+  const faultPlan = new FaultPlan(faultInjectionEnabledIn(environment))
+  const ports_ = pharmacyLocalPorts(pharmacySagaPort(dependencies))
+  const invoke: StepInvocation = faultInjectingStepInvocation(
+    faultPlan,
+    directInvocation(ports_),
+  )
 
-  const grpcServer: grpc.Server = createPharmacyGrpcServer(dependencies)
+  const relay = new OutboxRelay(connection.database, broker.publisher(), clock)
+  const consumer = new QueueConsumer(
+    broker,
+    queue,
+    PHARMACY_SAGA_CONSUMER,
+    sagaReactionHandler({
+      database: connection.database,
+      clock,
+      eventIds: dependencies.eventIds,
+      invoke,
+      reactions: PHARMACY_REACTIONS,
+    }),
+  )
+  const pump = new MessagingPump(relay, [consumer])
+
+  const grpcServer: grpc.Server = createPharmacyGrpcServer(dependencies, faultPlan)
   const boundGrpcPort = await startGrpcServer(grpcServer, ports.grpc)
 
   const httpServer: Server = createJsonServer({
-    routes: pharmacyRoutes(connection.database, pump),
+    routes: [...pharmacyRoutes(connection.database, pump), ...faultInjectionRoutes(faultPlan)],
     translateError: translatePharmacyError,
   })
   const address = await listen(httpServer, ports.http)
@@ -102,6 +154,7 @@ export async function startPharmacy(
   return {
     httpPort: address.port,
     grpcPort: boundGrpcPort,
+    queue,
     database: connection.database,
     dependencies,
     pump,

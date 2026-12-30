@@ -25,14 +25,26 @@ import {
   type ReserveStockRequestWire,
   type ReserveStockResponseWire,
 } from '@hospital/contracts'
+import type { FaultPlan } from '@hospital/saga'
+import { faultInjectingServerInterceptor } from '@hospital/saga'
+import type {
+  CancelDispensationRequestWire,
+  CancelDispensationResponseWire,
+  ReleaseReservationRequestWire,
+  ReleaseReservationResponseWire,
+} from '@hospital/contracts'
 import {
   confirmDispensation,
   reserveStock,
   type FulfilmentDependencies,
 } from './fulfilment.ts'
+import { cancelDispensation, releaseReservation } from './compensations.ts'
 import {
+  DispensationAlreadyCancelled,
   InsufficientStock,
   ReservationAlreadyConsumed,
+  ReservationNotHeld,
+  UnknownDispensation,
   UnknownMedication,
   UnknownReservation,
 } from './errors.ts'
@@ -49,8 +61,11 @@ export function pharmacyServiceDefinition(): grpc.ServiceDefinition {
 export function statusCodeFor(error: unknown): grpc.status {
   if (error instanceof InsufficientStock) return grpc.status.FAILED_PRECONDITION
   if (error instanceof ReservationAlreadyConsumed) return grpc.status.FAILED_PRECONDITION
+  if (error instanceof ReservationNotHeld) return grpc.status.FAILED_PRECONDITION
+  if (error instanceof DispensationAlreadyCancelled) return grpc.status.FAILED_PRECONDITION
   if (error instanceof UnknownMedication) return grpc.status.NOT_FOUND
   if (error instanceof UnknownReservation) return grpc.status.NOT_FOUND
+  if (error instanceof UnknownDispensation) return grpc.status.NOT_FOUND
   return grpc.status.UNKNOWN
 }
 
@@ -65,8 +80,24 @@ function fail(error: unknown): grpc.ServiceError {
   return serviceError
 }
 
-export function createPharmacyGrpcServer(dependencies: FulfilmentDependencies): grpc.Server {
-  const server = new grpc.Server()
+/**
+ * O SERVIDOR, COM O INTERCEPTOR DO LIMITE DE TRANSPORTE.
+ *
+ * `interceptors` é a opção do `@grpc/grpc-js` que põe uma função ANTES de
+ * qualquer handler, com a mensagem já desserializada. É o limite literal: o
+ * que o injetor derruba é a CHAMADA, respondendo `UNAVAILABLE` sem que o
+ * comando chegue ao serviço — e o código de compensação que roda em seguida é
+ * o de produção, intocado.
+ *
+ * Com a injeção desligada o interceptor continua instalado e não faz nada.
+ * Tirá-lo daqui é a mutação que prova que ele não é um dublê: os cenários de
+ * compensação de S3 passam a terminar no caminho feliz.
+ */
+export function createPharmacyGrpcServer(
+  dependencies: FulfilmentDependencies,
+  faultPlan: FaultPlan,
+): grpc.Server {
+  const server = new grpc.Server({ interceptors: [faultInjectingServerInterceptor(faultPlan)] })
   server.addService(pharmacyServiceDefinition(), {
     ReserveStock: (
       call: grpc.ServerUnaryCall<ReserveStockRequestWire, ReserveStockResponseWire>,
@@ -95,6 +126,38 @@ export function createPharmacyGrpcServer(dependencies: FulfilmentDependencies): 
       confirmDispensation(dependencies, {
         sagaId: call.request.saga_id,
         reservationId: call.request.reservation_id,
+      }).then(
+        (outcome) =>
+          callback(null, {
+            dispensation_id: outcome.dispensationId,
+            already_applied: outcome.alreadyApplied,
+          }),
+        (error: unknown) => callback(fail(error)),
+      )
+    },
+    ReleaseReservation: (
+      call: grpc.ServerUnaryCall<ReleaseReservationRequestWire, ReleaseReservationResponseWire>,
+      callback: grpc.sendUnaryData<ReleaseReservationResponseWire>,
+    ): void => {
+      releaseReservation(dependencies, {
+        sagaId: call.request.saga_id,
+        reservationId: call.request.reservation_id,
+      }).then(
+        (outcome) =>
+          callback(null, {
+            reservation_id: outcome.reservationId,
+            already_applied: outcome.alreadyApplied,
+          }),
+        (error: unknown) => callback(fail(error)),
+      )
+    },
+    CancelDispensation: (
+      call: grpc.ServerUnaryCall<CancelDispensationRequestWire, CancelDispensationResponseWire>,
+      callback: grpc.sendUnaryData<CancelDispensationResponseWire>,
+    ): void => {
+      cancelDispensation(dependencies, {
+        sagaId: call.request.saga_id,
+        dispensationId: call.request.dispensation_id,
       }).then(
         (outcome) =>
           callback(null, {

@@ -15,11 +15,29 @@ export {
   type StockItemsTable,
 } from './src/database.ts'
 export {
+  DispensationAlreadyCancelled,
   InsufficientStock,
   ReservationAlreadyConsumed,
+  ReservationNotHeld,
+  UnknownDispensation,
   UnknownMedication,
   UnknownReservation,
 } from './src/errors.ts'
+export {
+  cancelDispensation,
+  releaseReservation,
+  CANCEL_DISPENSATION_CONSUMER,
+  RELEASE_RESERVATION_CONSUMER,
+  type CancelDispensationCommand,
+  type CompensationOutcome,
+  type ReleaseReservationCommand,
+} from './src/compensations.ts'
+export { pharmacySagaPort } from './src/saga-port.ts'
+export {
+  pharmacySagaQueue,
+  PHARMACY_SAGA_CONSUMER,
+  PHARMACY_SAGA_QUEUE_BASE,
+} from './src/saga-reactions.ts'
 export {
   confirmDispensation,
   reserveStock,

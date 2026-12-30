@@ -19,8 +19,8 @@ export {
   type PrescriptionsTable,
 } from './src/database.ts'
 export {
-  ForwardPathStopped,
   MedicationNotInCatalogue,
+  PrescriptionNotPending,
   UnknownPatient,
   UnknownPractitioner,
   UnknownPrescription,
@@ -39,19 +39,21 @@ export {
   type PrescriptionLineRequest,
 } from './src/issue-prescription.ts'
 export {
-  prescriptionFlowHandler,
-  prescriptionFlowQueue,
-  FULFILMENT_CONSUMER,
-  PRESCRIPTION_FLOW_QUEUE_BASE,
-  PRESCRIPTION_FLOW_ROUTING_KEYS,
-  type ForwardPathDependencies,
-} from './src/forward-path.ts'
+  ehrSagaQueue,
+  EHR_SAGA_CONSUMER,
+  EHR_SAGA_QUEUE_BASE,
+} from './src/saga-reactions.ts'
+export { ehrSagaPort } from './src/saga-port.ts'
 export {
-  createPharmacyClient,
-  PharmacyCommandFailed,
-  type PharmacyCommandClient,
-  type ReserveStockRequest,
-} from './src/pharmacy-client.ts'
+  markPrescriptionFulfilled,
+  markPrescriptionUnfulfilled,
+  MARK_FULFILLED_CONSUMER,
+  MARK_UNFULFILLED_CONSUMER,
+  type MarkFulfilledCommand,
+  type MarkUnfulfilledCommand,
+  type OutcomeDependencies,
+  type OutcomeResult,
+} from './src/fulfilment-commands.ts'
 export {
   patientOf,
   prescriptionOf,
@@ -65,12 +67,9 @@ export {
 export {
   ehrRoutes,
   parseIssueCommand,
+  stepOfEhrRoute,
   translateEhrError,
+  SAGA_STEP_ROUTES,
   type EhrRouteDependencies,
 } from './src/http-server.ts'
-export {
-  ehrHttpPortFrom,
-  pharmacyAddressFrom,
-  startEhr,
-  type StartedEhr,
-} from './src/service.ts'
+export { ehrHttpPortFrom, startEhr, type StartedEhr } from './src/service.ts'

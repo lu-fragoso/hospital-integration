@@ -24,12 +24,27 @@
 # verdade: 4010 (REST do Prontuário), 4020 (REST da Farmácia) e 4021 (gRPC da
 # Farmácia). A faixa 4xxx é a do plano, escolhida para não colidir com o
 # `api-styles-lab` (3000–3030) nem com o `micro-frontends-4-ways` (8000–8052).
+# A SOBREPOSIÇÃO LIGA TAMBÉM O INJETOR DE FALHA, e isso é o que o plano manda:
+# o injetor "fica atrás de uma flag de ambiente que o compose só liga no perfil
+# `dev` e no perfil de teste". No arquivo padrão ele está instalado e inerte —
+# o interceptor gRPC, o gancho do servidor JSON e o middleware do consumidor
+# estão todos lá, consultando um plano que responde sempre "não falhe". Ligado,
+# os mesmos três passam a derrubar exatamente as chamadas que um plano
+# explícito, chaveado por `sagaId`, nomear.
 services:
   ehr:
     ports:
       - '4010:4010'
+    environment:
+      HOSPITAL_FAULT_INJECTION: 'on'
+
+  orchestrator:
+    ports:
+      - '4030:4030'
 
   pharmacy:
+    environment:
+      HOSPITAL_FAULT_INJECTION: 'on'
     ports:
       - '4020:4020'
       # A porta gRPC é publicada junto porque é por ela que um cliente externo

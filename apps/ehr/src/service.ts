@@ -1,9 +1,16 @@
 // A RAIZ DE COMPOSIÇÃO DO PRONTUÁRIO.
 //
 // Tudo injetado, nada construído dentro da lógica: o banco como `ehr_app`, o
-// relógio, as quatro fábricas de identidade, o cliente gRPC da Farmácia e a
-// sessão de broker. É a condição para o benchmark da §7.3 subir o serviço com
-// um relógio fixo e obter o mesmo `results.json` duas vezes.
+// relógio, as fábricas de identidade e a sessão de broker. É a condição para o
+// benchmark da §7.3 subir o serviço com um relógio fixo e obter o mesmo
+// `results.json` duas vezes.
+//
+// O PRONTUÁRIO NÃO TEM MAIS CLIENTE DA FARMÁCIA, e a ausência é o resultado
+// mais visível da Fase 2. Na Fase 1 ele abria um canal gRPC na subida e emitia
+// os dois comandos da Farmácia em sequência — a ordem da saga morava aqui.
+// Agora ele não sabe que a Farmácia existe: ou o mediador o chama, ou ele
+// reage a eventos que não dizem quem os publicou. Quem tem o cliente gRPC é
+// `apps/orchestrator`, que é o processo cujo trabalho É conhecer a sequência.
 //
 // A FILA É DECLARADA NA SUBIDA, com os dois bindings de que o caminho para a
 // frente precisa. Declarar fila e binding na subida do consumidor — e não num
@@ -24,16 +31,26 @@ import {
   SequenceIdFactory,
   type Clock,
 } from '@hospital/messaging'
+import {
+  directInvocation,
+  ehrLocalPorts,
+  faultInjectingBeforeHandler,
+  faultInjectingStepInvocation,
+  faultInjectionEnabledIn,
+  faultInjectionRoutes,
+  reactedEvents,
+  sagaReactionHandler,
+  EHR_REACTIONS,
+  FaultPlan,
+  type StepInvocation,
+} from '@hospital/saga'
 import type { Environment } from '@hospital/persistence'
 import type { Kysely } from 'kysely'
 import { openEhrDatabase, type EhrDatabase } from './database.ts'
-import { ehrRoutes, translateEhrError } from './http-server.ts'
-import {
-  prescriptionFlowHandler,
-  prescriptionFlowQueue,
-  PRESCRIPTION_FLOW_ROUTING_KEYS,
-} from './forward-path.ts'
-import { createPharmacyClient, type PharmacyCommandClient } from './pharmacy-client.ts'
+import { ehrRoutes, stepOfEhrRoute, translateEhrError } from './http-server.ts'
+import { ehrSagaQueue, EHR_SAGA_CONSUMER } from './saga-reactions.ts'
+import { ehrSagaPort } from './saga-port.ts'
+import type { OutcomeDependencies } from './fulfilment-commands.ts'
 import type { IssueDependencies } from './issue-prescription.ts'
 
 function required(environment: Environment, variable: string): string {
@@ -56,17 +73,12 @@ export function ehrHttpPortFrom(environment: Environment): number {
   return value
 }
 
-/** `host:port` do gRPC da Farmácia, como este processo a alcança. */
-export function pharmacyAddressFrom(environment: Environment): string {
-  return `${required(environment, 'PHARMACY_GRPC_HOST')}:${required(environment, 'PHARMACY_GRPC_PORT')}`
-}
-
 export interface StartedEhr {
   readonly httpPort: number
   readonly queue: string
   readonly database: Kysely<EhrDatabase>
   readonly issue: IssueDependencies
-  readonly pharmacy: PharmacyCommandClient
+  readonly outcomes: OutcomeDependencies
   readonly pump: MessagingPump<EhrDatabase>
   stop(): Promise<void>
 }
@@ -78,15 +90,19 @@ export async function startEhr(
   const clock = overrides.clock ?? clockFromEnvironment(environment['HOSPITAL_CLOCK'])
   const connection = openEhrDatabase(environment)
 
-  const queue = prescriptionFlowQueue(environment)
+  const queue = ehrSagaQueue(environment)
   const broker = await BrokerSession.open(
     brokerUrlFromEnvironment(environment),
     topologyPrefixOf(environment),
   )
   await broker.declareExchange()
-  await broker.declareQueue({ queue, routingKeys: PRESCRIPTION_FLOW_ROUTING_KEYS })
+  await broker.declareDeadLetter()
+  await broker.declareQueue({
+    queue,
+    routingKeys: reactedEvents(EHR_REACTIONS),
+    deadLetter: true,
+  })
 
-  const pharmacy = createPharmacyClient(pharmacyAddressFrom(environment))
   const eventIds = new SequenceIdFactory('event_number', 'EVT-EHR-', 5)
   const patientIds = new SequenceIdFactory('patient_number', 'PAT-', 4)
 
@@ -98,18 +114,40 @@ export async function startEhr(
     eventIds,
   }
 
+  const outcomes: OutcomeDependencies = { database: connection.database, clock, eventIds }
+
+  // O PLANO DE INJEÇÃO DE FALHA DESTE PROCESSO. Um só, consultado por DOIS
+  // limites de transporte: o gancho `beforeHandler` do servidor JSON (como o
+  // mediador chega aqui) e o middleware do consumidor AMQP (como a coreografia
+  // chega aqui).
+  const faultPlan = new FaultPlan(faultInjectionEnabledIn(environment))
+  const invoke: StepInvocation = faultInjectingStepInvocation(
+    faultPlan,
+    directInvocation(ehrLocalPorts(ehrSagaPort(outcomes))),
+  )
+
   const relay = new OutboxRelay(connection.database, broker.publisher(), clock)
   const consumer = new QueueConsumer(
     broker,
     queue,
-    'ehr.prescription-flow',
-    prescriptionFlowHandler({ database: connection.database, pharmacy, clock, eventIds }),
+    EHR_SAGA_CONSUMER,
+    sagaReactionHandler({
+      database: connection.database,
+      clock,
+      eventIds,
+      invoke,
+      reactions: EHR_REACTIONS,
+    }),
   )
   const pump = new MessagingPump(relay, [consumer])
 
   const httpServer: Server = createJsonServer({
-    routes: ehrRoutes({ database: connection.database, issue, patientIds, clock, pump }),
+    routes: [
+      ...ehrRoutes({ database: connection.database, issue, outcomes, patientIds, clock, pump }),
+      ...faultInjectionRoutes(faultPlan),
+    ],
     translateError: translateEhrError,
+    beforeHandler: faultInjectingBeforeHandler(faultPlan, stepOfEhrRoute),
   })
   const address = await listen(httpServer, ehrHttpPortFrom(environment))
 
@@ -118,11 +156,10 @@ export async function startEhr(
     queue,
     database: connection.database,
     issue,
-    pharmacy,
+    outcomes,
     pump,
     stop: async (): Promise<void> => {
       await closeServer(httpServer)
-      pharmacy.close()
       await broker.close()
       await connection.database.destroy()
     },

@@ -119,11 +119,14 @@ describe('reserving stock', () => {
     ])
   })
 
-  it('FAILS — and does not compensate — when the shelf cannot cover the request', async () => {
-    // NÃO É COMPENSAÇÃO. O comando falha, a transação inteira cai, e nada
-    // desfaz nada porque nada chegou a ser feito. A Fase 2 é quem transforma
-    // esta parada em compensação; citar este teste como evidência de saga
-    // seria a armadilha nº 1 do projeto na sua forma local.
+  it('FAILS, leaving nothing behind, when the shelf cannot cover the request', async () => {
+    // ESTE TESTE NÃO É EVIDÊNCIA DE COMPENSAÇÃO, e continua não sendo. O
+    // comando falha, a transação inteira cai, e nada desfaz nada porque nada
+    // chegou a ser feito — é a recusa de DOMÍNIO que a saga transforma em
+    // compensação, e quem prova a compensação é
+    // `packages/saga/compensation/`, contra três processos e um broker.
+    // Citar este teste como evidência de saga seria a armadilha nº 1 do
+    // projeto na sua forma local.
     const dependency = dependencies()
     await expect(
       reserveStock(dependency, {

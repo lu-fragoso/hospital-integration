@@ -13,11 +13,15 @@
 import type { Kysely } from 'kysely'
 import type { JsonResponse, MessagingPump, Route } from '@hospital/messaging'
 import { ContractViolation } from '@hospital/contracts'
+import { translateFaultInjectionError, InjectedTransportFault } from '@hospital/saga'
 import type { PharmacyDatabase } from './database.ts'
 import { dispensationsFor, reservationOf, stockOf } from './queries.ts'
 import {
+  DispensationAlreadyCancelled,
   InsufficientStock,
   ReservationAlreadyConsumed,
+  ReservationNotHeld,
+  UnknownDispensation,
   UnknownMedication,
   UnknownReservation,
 } from './errors.ts'
@@ -32,16 +36,30 @@ export function idsFrom(raw: string | null): readonly string[] {
 }
 
 export function translatePharmacyError(error: unknown): JsonResponse | null {
-  if (error instanceof InsufficientStock || error instanceof ReservationAlreadyConsumed) {
+  if (
+    error instanceof InsufficientStock ||
+    error instanceof ReservationAlreadyConsumed ||
+    error instanceof ReservationNotHeld ||
+    error instanceof DispensationAlreadyCancelled
+  ) {
     return { status: 409, body: { error: { name: error.name, message: error.message } } }
   }
-  if (error instanceof UnknownMedication || error instanceof UnknownReservation) {
+  if (
+    error instanceof UnknownMedication ||
+    error instanceof UnknownReservation ||
+    error instanceof UnknownDispensation
+  ) {
     return { status: 404, body: { error: { name: error.name, message: error.message } } }
+  }
+  if (error instanceof InjectedTransportFault) {
+    // 503 e não 500: é uma falha de TRANSPORTE, e quem chama precisa saber
+    // que vale tentar de novo. Ver `packages/saga/failure.ts`.
+    return { status: 503, body: { error: { name: error.name, message: error.message } } }
   }
   if (error instanceof ContractViolation) {
     return { status: 400, body: { error: { name: error.name, message: error.message } } }
   }
-  return null
+  return translateFaultInjectionError(error)
 }
 
 export function pharmacyRoutes(

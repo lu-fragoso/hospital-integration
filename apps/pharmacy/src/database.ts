@@ -33,7 +33,12 @@ export interface ReservationsTable {
   id: string
   saga_id: string
   prescription_id: string
-  status: 'held' | 'consumed'
+  /**
+   * `released` chegou com a Fase 2 e com a migration 011. Sem ele, uma reserva
+   * compensada seria indistinguível de uma reserva nunca consumida, e o teste
+   * de compensação teria de asserir sobre o estoque e torcer.
+   */
+  status: 'held' | 'consumed' | 'released'
   recorded_at: Timestamp
 }
 
@@ -48,11 +53,13 @@ export interface DispensationsTable {
   saga_id: string
   reservation_id: string
   prescription_id: string
+  /** `cancelled` é o que C3 escreve. Ver a migration 011. */
+  status: 'confirmed' | 'cancelled'
   recorded_at: Timestamp
 }
 
 /**
- * `outbox` e `inbox` NÃO aparecem aqui de propósito: quem escreve nelas é
+ * `outbox`, `inbox` e `saga_log` NÃO aparecem aqui de propósito: quem escreve nelas é
  * `packages/messaging`, com `sql` cru, pelo motivo explicado em
  * `packages/messaging/src/sql-executor.ts`. Declará-las também aqui criaria
  * duas descrições da mesma tabela, e duas descrições é como elas divergem.

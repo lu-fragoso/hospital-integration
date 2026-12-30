@@ -13,6 +13,7 @@
     "@hospital/domain": "workspace:^",
     "@hospital/messaging": "workspace:^",
     "@hospital/persistence": "workspace:^",
+    "@hospital/saga": "workspace:^",
     "kysely": "^0.29.10",
     "pg": "^8.23.1"
   }
