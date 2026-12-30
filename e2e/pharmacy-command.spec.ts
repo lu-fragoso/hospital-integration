@@ -27,7 +27,12 @@ import {
   openPharmacyDatabase,
   type FulfilmentDependencies,
 } from '@hospital/pharmacy'
-import { createPharmacyClient, PharmacyCommandFailed, type PharmacyCommandClient } from '@hospital/ehr'
+import {
+  createPharmacyClient,
+  PharmacyCommandFailed,
+  type PharmacyCommandClient,
+} from '@hospital/orchestrator'
+import { FaultPlan } from '@hospital/saga'
 import type { Server } from '@grpc/grpc-js'
 
 const environment = localEnvironment()
@@ -54,7 +59,11 @@ beforeAll(async () => {
     dispensationIds: new SequenceIdFactory('dispensation_number', 'DSP-', 5),
     eventIds: new SequenceIdFactory('event_number', 'EVT-PHA-', 5),
   }
-  server = createPharmacyGrpcServer(dependencies)
+  // O PLANO VAZIO E DESLIGADO. Este arquivo exercita o contrato gRPC, não a
+  // injeção: um plano desligado garante que o interceptor está no caminho e
+  // que ele não faz nada quando ninguém pediu. A injeção de verdade é
+  // exercitada em `packages/saga/compensation/`.
+  server = createPharmacyGrpcServer(dependencies, new FaultPlan(false))
   await startGrpcServer(server, PORT, '127.0.0.1')
   client = createPharmacyClient(`127.0.0.1:${PORT}`)
 })
