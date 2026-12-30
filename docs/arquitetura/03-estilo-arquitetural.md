@@ -1,17 +1,14 @@
 # Passo 3 — Estilo arquitetural
 
-> **REABERTO NA FASE 2.** As duas variantes de SAGA que este passo descreve
-> como decisão passaram a existir como código: orquestração num processo
-> próprio, com log de saga persistido, e coreografia em que nenhum componente
-> conhece a sequência — imposto por regra de dependência sobre o grafo de
-> imports, não por combinado. O que falta para fechar o passo é a COMPARAÇÃO
-> MEDIDA entre as duas, que é o que o `benchmark/saga-debuggability/` e o
-> ADR-002 trazem. Até lá, o texto abaixo continua sendo a decisão, e não o
-> relato do que foi construído.
+> **FECHADO NA FASE 2.** Este passo foi reaberto quando as duas variantes de
+> SAGA passaram a existir como código, e fecha agora que a comparação entre
+> elas está MEDIDA. O resultado está em `benchmark/saga-debuggability/` e a
+> decisão, com a hipótese que caiu e as cinco limitações, está em
+> [`docs/adr-002-orquestracao-ou-coreografia.md`](../adr-002-orquestracao-ou-coreografia.md).
 
-**Situação: pronto — reabre na Fase 2.** O que está decidido aqui é o estilo e o
-porquê. O que **não** está decidido é qual das duas formas de coordenação sai
-melhor na métrica que importa, porque isso é medição e a medição é da Fase 2.
+**Situação: pronto.** O estilo, o porquê, e — desde a Fase 2 — qual das duas
+formas de coordenação sai melhor na métrica que importa, com o número ao lado
+da afirmação.
 
 ---
 
@@ -67,12 +64,24 @@ conhecer quem" perde o sentido porque, em processo, todo mundo conhece todo
 mundo. RabbitMQ e não outro porque o caso "a compensação em si falha" precisa de
 um destino, e **dead-letter exchange** é o destino honesto.
 
-**O que fica reaberto para a Fase 2:** a comparação de depurabilidade — passos
-para rastrear uma saga falha, serviços cujo log precisa ser lido, arestas de
-"quem conhece quem", serviços alterados para acrescentar um quinto passo. Está
-**ainda não medido**; o artefato é `benchmark/saga-debuggability/results.json`.
-Este passo volta a ser escrito quando ele existir, e o ADR-002 publica o
-resultado **mesmo se for banal**.
+**A comparação, medida.** Reconstruir uma saga falha custa `1` <!-- hi:results[saga-debuggability].variants.orchestration.stepsToTrace -->
+artefato na orquestração e `2` <!-- hi:results[saga-debuggability].variants.choreography.stepsToTrace -->
+na coreografia; inserir um quinto passo no meio da saga mexe em
+`2` <!-- hi:results[saga-debuggability].variants.orchestration.servicesChangedToAddStep --> serviços
+contra `3` <!-- hi:results[saga-debuggability].variants.choreography.servicesChangedToAddStep -->, e o
+terceiro é a Farmácia, que não tem nada a ver com o passo novo. **A decisão é
+pela orquestração**, e ela está no ADR-002 com todos os números ancorados.
+
+**O que a medição NÃO separou, e está publicado assim mesmo:** a contagem de
+arestas de "quem conhece quem" difere por uma só, e uma aresta não sustenta
+conclusão nenhuma. O que separa as duas é onde a fiação mora — um componente
+contra dois —, e nenhum dos dois a tem completa. A coreografia ganha a linha
+que o plano previa: com a Farmácia fora do ar, a receita coreografada é aceita
+e espera; a orquestrada é respondida, e a resposta é que ela compensou.
+
+**A coreografia continua construída e exercitada**, pelos mesmos dez cenários
+da matriz. Ela é metade da comparação que a §2.2 pede, e apagá-la depois de
+medir seria apagar a evidência de que a medição foi feita.
 
 ---
 

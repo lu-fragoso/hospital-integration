@@ -61,7 +61,9 @@ const ANCHORS_BY_FILE: Readonly<Record<string, number>> = {
   'docs/arquitetura/index.md': 0,
   'docs/arquitetura/01-visualizacao-de-negocio.md': 0,
   'docs/arquitetura/02-condutores-arquiteturais.md': 0,
-  'docs/arquitetura/03-estilo-arquitetural.md': 0,
+  // O passo 3 fechou na Fase 2 e passou a publicar a comparação medida entre
+  // as duas variantes. Quatro números, quatro âncoras.
+  'docs/arquitetura/03-estilo-arquitetural.md': 4,
   'docs/arquitetura/04-plataforma-tecnologica.md': 0,
   'docs/arquitetura/05-visualizacao-logica.md': 0,
   'docs/arquitetura/07-persistencia.md': 0,

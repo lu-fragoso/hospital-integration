@@ -1,11 +1,9 @@
 # Passo 7 — Persistência
 
-> **REABERTO NA FASE 2.** Nasceram o schema `saga`, com role próprio
-> (`saga_app`) e sem concessão cruzada, e a tabela `saga_log` nos TRÊS schemas
-> — escrita por quem executa o passo, que é o que faz o log da orquestração
-> caber numa conexão e o da coreografia exigir duas. O texto abaixo descreve a
-> persistência da Fase 1 e é reescrito junto com o ADR-002. Ele reabre de novo
-> na Fase 4, com o schema `readmodel`.
+> **REESCRITO E FECHADO NA FASE 2.** Nasceram o schema `saga`, com role
+> próprio (`saga_app`) e sem concessão cruzada, e a tabela `saga_log` nos TRÊS
+> schemas. Os dois estão descritos abaixo, na seção "O que a Fase 2
+> acrescentou". O passo reabre de novo na Fase 4, com o schema `readmodel`.
 
 **Situação: pronto — reabre na Fase 4.** O schema `readmodel` existe vazio
 desde a Fase 0 e só ganha tabelas quando o CQRS chegar; quando isso acontecer,
@@ -203,3 +201,39 @@ deixa de conferir `rolsuper`.
 - **Backup, retenção e particionamento.** Fora de escopo declarado — este não é
   um EHR de verdade, e o README diz isso.
 - **Separação física.** Passo 6, com o gatilho nomeado. Construída: não.
+
+---
+
+## O que a Fase 2 acrescentou
+
+**Um quarto schema, `saga`, com role próprio.** `saga_app` não alcança `ehr`
+nem `pharmacy`, e nenhum dos dois alcança `saga`. O mediador é um serviço como
+os outros do ponto de vista do banco: ele tem a sua base lógica e não enxerga
+a dos vizinhos.
+
+**A tabela `saga_log`, nos TRÊS schemas.** Ela é escrita por **quem executa o
+passo**, e essa única decisão é o que produz a diferença que a §7.2 mede:
+
+- na **orquestração**, quem executa é sempre o mediador, e o log inteiro de uma
+  saga fica em `saga.saga_log` — uma conexão, um role, um lugar;
+- na **coreografia**, quem executa é cada serviço, e o log fica partido entre
+  `ehr.saga_log` e `pharmacy.saga_log`. Reconstruir a saga custa duas conexões
+  com dois roles, **e nenhum dos dois alcança o fragmento do outro** — é a
+  mesma recusa `42501` que o artefato da §7.3 publica.
+
+A união dos dois fragmentos não existe em lugar nenhum do sistema: ela é
+montada por quem está depurando. Isso não foi desenhado para a medição; é o que
+"nenhum componente conhece a sequência" custa quando alguém precisa reconstruir
+o que aconteceu.
+
+**O estado que a compensação desfaz.** `pharmacy.reservations` ganhou o status
+`released` e `pharmacy.dispensations` ganhou `cancelled`, e os dois são escritos
+por `UPDATE` GUARDADO — condição e mutação na mesma instrução. Zero linhas
+afetadas é a resposta, e significa que a guarda recusou. A restrição
+`CHECK (reserved <= quantity)` de `stock_items` é onde a corrida pela última
+unidade para, e ela é do BANCO: a aplicação pode ter um defeito, a restrição
+não negocia.
+
+**Nenhuma tabela nova tem `DEFAULT now()`.** O instante vem do `Clock`
+injetado, como em toda tabela de domínio deste repositório, e é isso que
+permite a `benchmark/saga-debuggability/results.json` regenerar byte a byte.
