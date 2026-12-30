@@ -47,6 +47,7 @@ export {
   type StepService,
 } from './ports.ts'
 export { withPatch, type SagaStep, type StepKind } from './steps/step.ts'
+export { catalogueOfSteps, serviceOf, stepNamed } from './steps/catalogue.ts'
 export { CreatePrescription } from './steps/create-prescription.ts'
 export { ReserveStock } from './steps/reserve-stock.ts'
 export { ConfirmDispensation } from './steps/confirm-dispensation.ts'
