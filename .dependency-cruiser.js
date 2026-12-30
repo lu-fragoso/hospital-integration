@@ -124,6 +124,23 @@ module.exports = {
       to: { path: '^packages/messaging/in-process/', reachable: true },
     },
     {
+      name: 'nothing-outside-tests-uses-the-test-issuer',
+      comment:
+        'O plano da Fase 3 e explicito: "o par de chaves de teste do emissor local e fixture ' +
+        'declarada, vive sob packages/security/testing/ e o CI falha se for referenciada fora de ' +
+        'configuracao de teste". O modo de falha que isto impede e concreto: um atalho que ' +
+        'importasse a chave de fixture em codigo de producao faria o gateway aceitar, no compose, ' +
+        'tokens que a suite assina — e as duas raizes de confianca, que trust-roots.spec.ts prova ' +
+        'serem diferentes, teriam virado uma. A regra e de ALCANCABILIDADE: o caminho real nao ' +
+        'seria um import direto, e sim um barril reexportando o emissor, e e por isso que ' +
+        '@hospital/security/testing e um SUBCAMINHO e nao parte do indice. O que pode alcancar: ' +
+        'os .spec.ts, as bancadas sob */testing/, scripts/ (bancada, e o Dockerfile nao a copia) ' +
+        'e e2e/.',
+      severity: 'error',
+      from: { pathNot: '\.spec\.ts$|/testing/|^scripts/|^e2e/' },
+      to: { path: '^packages/security/testing/', reachable: true },
+    },
+    {
       name: 'nothing-imports-the-fixtures',
       comment:
         'As fixtures negativas existem para FALHAR num guarda. Importá-las de código de verdade ' +

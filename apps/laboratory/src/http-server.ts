@@ -23,7 +23,7 @@ import {
   UnknownExam,
 } from './errors.ts'
 import { requestExam, UnknownPanel, type RequestExamCommand } from './exam-request.ts'
-import { examOf, examsOfPatient } from './queries.ts'
+import { examOf, examsOfPatient, ownerOfExam } from './queries.ts'
 import {
   emitReport,
   type EmitReportCommand,
@@ -118,6 +118,30 @@ export function laboratoryRoutes(
         const exam = await examOf(database, id)
         if (exam === null) throw new UnknownExam(id)
         return { status: 200, body: exam }
+      },
+    },
+    {
+      // A ROTA DE POSSE — ela existe para o GATEWAY e para mais ninguém.
+      //
+      // Autorizar `GET /exams/:id` por RECURSO exige saber de quem o exame é,
+      // e o gateway não enxerga este schema: ele conecta como `gateway_app`,
+      // que tem `USAGE` em `audit` e em mais nada. Esta rota é o preço que a
+      // §7.4 cobra da camada de autorização — uma chamada a mais, declarada.
+      //
+      // Ela fica sob `/internal/`, como o `pump` e o plano de falha, e NÃO é
+      // exposta pelo gateway: os serviços não publicam porta ao host no perfil
+      // padrão, então ela só é alcançável de dentro da rede.
+      //
+      // ELA DEVOLVE O MÍNIMO — o paciente, nunca o exame. Devolver o recurso
+      // seria a leitura acontecendo antes da autorização, que é precisamente o
+      // que ela existe para evitar.
+      method: 'GET',
+      path: '/internal/ownership/exams/:id',
+      handler: async (request) => {
+        const id = request.params['id'] ?? ''
+        const patientId = await ownerOfExam(database, id)
+        if (patientId === null) throw new UnknownExam(id)
+        return { status: 200, body: { resource: 'exam', id, patientId } }
       },
     },
     {

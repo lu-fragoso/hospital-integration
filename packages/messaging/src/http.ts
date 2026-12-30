@@ -33,6 +33,7 @@
 // trouxer autenticação, RBAC e circuit breaker — aí o argumento do framework
 // passa a ter conteúdo.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { createServer as createSecureServer } from 'node:https'
 import type { AddressInfo } from 'node:net'
 
 export interface JsonRequest {
@@ -41,6 +42,16 @@ export interface JsonRequest {
   readonly params: Readonly<Record<string, string>>
   readonly query: URLSearchParams
   readonly body: unknown
+  /**
+   * OS CABEÇALHOS, acrescentados na Fase 3 porque o gateway precisa do
+   * `Authorization` e de mais nada.
+   *
+   * Eles não estavam aqui antes de propósito: nenhum dos três serviços lê
+   * cabeçalho, e um campo que ninguém usa é superfície que alguém vai usar
+   * errado. Agora há um consumidor, e ele é o único — a autenticação mora no
+   * gateway, e os serviços continuam sem ler cabeçalho nenhum.
+   */
+  readonly headers: Readonly<Record<string, string | string[] | undefined>>
 }
 
 export interface JsonResponse {
@@ -133,16 +144,38 @@ export async function readJsonBody(request: IncomingMessage): Promise<unknown> {
  */
 export type BeforeHandler = (request: JsonRequest, route: Route) => void
 
+/**
+ * O MATERIAL TLS, como DADO e não como dependência.
+ *
+ * `packages/messaging` não importa `@hospital/security`: o que ele recebe são
+ * duas strings PEM. Quem as LÊ do disco, quem sabe onde elas moram e quem
+ * decide se TLS está ligado é o pacote de segurança, e a raiz de composição de
+ * cada serviço é quem liga os dois. A inversão oposta — a mensageria sabendo
+ * de certificado — faria o outbox depender do pacote de segurança por causa
+ * de uma opção de servidor.
+ */
+export interface TlsCredentials {
+  readonly key: string
+  readonly cert: string
+}
+
 export interface JsonServerOptions {
   readonly routes: readonly Route[]
   readonly translateError?: ErrorTranslator
   readonly beforeHandler?: BeforeHandler
+  /** Presente: o servidor atende HTTPS. Ausente: texto claro, declarado. */
+  readonly tls?: TlsCredentials
 }
 
 export function createJsonServer(options: JsonServerOptions): Server {
-  return createServer((request: IncomingMessage, response: ServerResponse) => {
+  const onRequest = (request: IncomingMessage, response: ServerResponse): void => {
     void handle(options, request, response)
-  })
+  }
+  // `https.Server` ESTENDE `http.Server`, então o tipo de retorno continua
+  // sendo um só e `listen`/`closeServer` servem aos dois sem ramo nenhum.
+  return options.tls === undefined
+    ? createServer(onRequest)
+    : (createSecureServer({ key: options.tls.key, cert: options.tls.cert }, onRequest) as Server)
 }
 
 async function handle(
@@ -167,6 +200,7 @@ async function handle(
       params: matched.params,
       query: url.searchParams,
       body,
+      headers: request.headers,
     }
     // O limite de transporte. Ver `BeforeHandler`: o que ele lança é traduzido
     // pelo serviço como qualquer outro erro, e por isso uma falha injetada

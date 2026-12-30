@@ -24,6 +24,18 @@ FROM node@sha256:ebfe2f90462722a7a4de65e91990e97fe0d401c70e0e762c5b53302f905ec1c
 WORKDIR /app
 
 # ─────────────────────────────────────────────────────────────────────────────
+# 0. O `openssl`, e a razão de ele estar aqui.
+#
+# A Fase 3b gera o material TLS NA SUBIDA, nunca o versiona — certificado
+# versionado carrega data de validade dentro e quebra o repositório sozinho em
+# algum mês. O Node sabe VERIFICAR e PARSEAR certificado (`crypto.X509Certificate`)
+# e não sabe EMITIR: não há API pública para assinar um X.509. As alternativas
+# eram uma biblioteca de terceiros no `yarn.lock` ou o binário que toda
+# distribuição tem; a segunda foi escolhida, e o custo é esta camada — a imagem
+# `node:alpine` não traz o `openssl`.
+RUN apk add --no-cache openssl
+
+# ─────────────────────────────────────────────────────────────────────────────
 # 1. As dependências, numa camada própria, antes do código.
 #
 # Mudar uma linha de TypeScript não deve reinstalar o node_modules inteiro. Os
@@ -37,10 +49,12 @@ COPY packages/domain/package.json      ./packages/domain/package.json
 COPY packages/messaging/package.json   ./packages/messaging/package.json
 COPY packages/persistence/package.json ./packages/persistence/package.json
 COPY packages/saga/package.json        ./packages/saga/package.json
+COPY packages/security/package.json   ./packages/security/package.json
 COPY apps/ehr/package.json             ./apps/ehr/package.json
 COPY apps/pharmacy/package.json        ./apps/pharmacy/package.json
 COPY apps/laboratory/package.json      ./apps/laboratory/package.json
 COPY apps/orchestrator/package.json    ./apps/orchestrator/package.json
+COPY apps/gateway/package.json         ./apps/gateway/package.json
 
 # `--immutable` falha se o lockfile precisar mudar. Dentro de uma imagem Alpine
 # isso só funciona porque `.yarnrc.yml` declara `supportedArchitectures` com

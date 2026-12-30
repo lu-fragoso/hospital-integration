@@ -98,7 +98,19 @@ function asPharmacyClient(client: grpc.Client): RawPharmacyClient {
   return client as RawPharmacyClient
 }
 
-export function createPharmacyClient(address: string): PharmacyCommandClient {
+export function createPharmacyClient(
+  address: string,
+  /**
+   * A CA INTERNA, quando TLS está ligado. `null` é texto claro.
+   *
+   * A Fase 1 escreveu aqui "sem TLS, como o servidor: a rede do compose é a
+   * fronteira desta fase". A Fase 3 ligou TLS, e a confiança passa a ser
+   * EXPLÍCITA: `createSsl(ca)` com a CA gerada na subida, nunca o armazém do
+   * sistema — que não conhece esta raiz e, se conhecesse, aceitaria qualquer
+   * certificado público no lugar do da Farmácia.
+   */
+  certificateAuthority: string | null = null,
+): PharmacyCommandClient {
   const definition = loadPharmacyPackageDefinition()
   const service = definition[PHARMACY_SERVICE_NAME]
   if (service === undefined) {
@@ -108,8 +120,11 @@ export function createPharmacyClient(address: string): PharmacyCommandClient {
     service as grpc.ServiceDefinition,
     'PharmacyCommandService',
   )
-  // Sem TLS, como o servidor: a rede do compose é a fronteira desta fase.
-  const client = asPharmacyClient(new Constructor(address, grpc.credentials.createInsecure()))
+  const credentials =
+    certificateAuthority === null
+      ? grpc.credentials.createInsecure()
+      : grpc.credentials.createSsl(Buffer.from(certificateAuthority, 'utf8'))
+  const client = asPharmacyClient(new Constructor(address, credentials))
 
   function call<Request, Response>(
     step: string,

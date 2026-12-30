@@ -1,0 +1,22 @@
+{
+  "name": "@hospital/gateway",
+  "version": "0.1.0",
+  "private": true,
+  "type": "commonjs",
+  "exports": {
+    ".": "./index.ts",
+    "./testing": "./testing/index.ts"
+  },
+  "dependencies": {
+    "@grpc/grpc-js": "^1.14.7",
+    "@hospital/contracts": "workspace:^",
+    "@hospital/messaging": "workspace:^",
+    "@hospital/persistence": "workspace:^",
+    "@hospital/security": "workspace:^",
+    "pg": "^8.23.1",
+    "ws": "^8.18.3"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.1"
+  }
+}

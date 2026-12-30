@@ -28,9 +28,12 @@ export {
   subscribeToPatient,
   GraphQLRefused,
   NotificationNeverArrived,
+  SubscriptionRefused,
   type GraphQLBody,
+  type GraphQLClientOptions,
   type GraphQLOutcome,
   type SubscribedSocket,
+  type SubscribeOptions,
 } from './src/client.ts'
 export {
   createGraphQLEndpoint,
@@ -61,7 +64,7 @@ export {
   type ReportedMeasurement,
   type ReportEmissionDependencies,
 } from './src/report-emission.ts'
-export { examOf, examsOfPatient, type ExamSummary } from './src/queries.ts'
+export { examOf, examsOfPatient, ownerOfExam, type ExamSummary } from './src/queries.ts'
 export type { LaboratoryDependencies } from './src/dependencies.ts'
 export {
   requestExam,
@@ -88,44 +91,17 @@ export {
   type NotificationEndpoint,
 } from './src/websocket-server.ts'
 
-/**
- * A CONSULTA COMPOSTA, declarada uma vez.
- *
- * Ela mora aqui e não dentro de um teste porque três consumidores a usam — o
- * spec do GraphQL, o spec do N+1 e `scripts/demo-laboratory.ts` — e três
- * cópias de uma consulta é como duas delas passam a medir outra coisa. É esta
- * a "visão composta de um exame" que a §7.1 cita: exame, painel, analitos,
- * laudo e medições, numa ida só.
- */
-export const COMPOSED_EXAM_QUERY = `query ComposedExam($id: ID!) {
-  exam(id: $id) {
-    id
-    patientId
-    status
-    requestedOn
-    panel { code name specimen analytes { code name unit referenceLow referenceHigh } }
-    report {
-      id
-      conclusion
-      signedBy
-      reportedOn
-      measurements { value withinReferenceRange analyte { code name unit } }
-    }
-  }
-}`
-
-/**
- * A MESMA visão, sobre a LISTA de exames de um paciente.
- *
- * É a consulta em que o N+1 aparece: cada item resolve `panel`, `analytes`,
- * `report` e `measurements`, e sem lote cada um deles é uma ida ao banco por
- * exame.
- */
-export const COMPOSED_EXAM_LIST_QUERY = `query ComposedExams($patientId: ID!) {
-  exams(patientId: $patientId) {
-    id
-    status
-    panel { code name analytes { code } }
-    report { id measurements { value withinReferenceRange } }
-  }
-}`
+// ───────────────────────────────────────────────────────────────────────────
+// AS CONSULTAS CANÔNICAS SUBIRAM PARA O CONTRATO NA FASE 3b.
+//
+// Elas eram declaradas aqui porque três consumidores as usavam. Agora são
+// quatro, e o quarto é o `apps/gateway` — que NÃO PODE importar este pacote
+// (`services-do-not-import-each-other`). Mais do que isso: no gateway elas
+// deixaram de ser conveniência e viraram mecanismo de segurança, a LISTA DE
+// CONSULTAS PERMITIDAS que impede um documento com o identificador embutido de
+// contradizer a variável que o gateway autorizou. O motivo inteiro está em
+// `packages/contracts/src/laboratory-graphql.ts`.
+//
+// A reexportação mantém o nome por onde os três consumidores daqui já
+// entravam, e continua havendo UMA declaração.
+export { COMPOSED_EXAM_LIST_QUERY, COMPOSED_EXAM_QUERY } from '@hospital/contracts'

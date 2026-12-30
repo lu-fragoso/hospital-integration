@@ -47,6 +47,7 @@ describe('the scan reads what it says it reads', () => {
     expect(manifests.map((manifest) => manifest.path)).toEqual([
       'package.json',
       'apps/ehr/package.json',
+      'apps/gateway/package.json',
       'apps/laboratory/package.json',
       'apps/orchestrator/package.json',
       'apps/pharmacy/package.json',
@@ -55,6 +56,7 @@ describe('the scan reads what it says it reads', () => {
       'packages/messaging/package.json',
       'packages/persistence/package.json',
       'packages/saga/package.json',
+      'packages/security/package.json',
     ])
   })
 

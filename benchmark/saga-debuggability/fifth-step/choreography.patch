@@ -305,8 +305,8 @@ index e90ea7a..6cfb380 100644
    )
  
    const relay = new OutboxRelay(connection.database, broker.publisher(), clock)
-@@ -143,7 +151,7 @@ export async function startEhr(
- 
+@@ -150,7 +158,7 @@ export async function startEhr(
+   const tls = readTlsMaterial(environment, 'ehr')
    const httpServer: Server = createJsonServer({
      routes: [
 -      ...ehrRoutes({ database: connection.database, issue, outcomes, patientIds, clock, pump }),

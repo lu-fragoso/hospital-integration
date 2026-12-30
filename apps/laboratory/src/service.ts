@@ -48,6 +48,7 @@ import {
   type Clock,
 } from '@hospital/messaging'
 import type { Environment } from '@hospital/persistence'
+import { readTlsMaterial } from '@hospital/security'
 import type { Kysely } from 'kysely'
 import type { Pool } from 'pg'
 import { openLaboratoryDatabase, type LaboratoryDatabase } from './database.ts'
@@ -118,20 +119,29 @@ export async function startLaboratory(
     hub,
   }
 
-  const graphql: GraphQLEndpoint = await createGraphQLEndpoint(
-    connection.database,
-    overrides.graphql ?? {},
-  )
+  // TLS NAS TRÊS SUPERFÍCIES, OU EM NENHUMA. Com `HOSPITAL_TLS_DIR` ligado, a
+  // 4030, a 4032 e a 4033 atendem TLS; sem ele, as três ficam em texto claro.
+  // Metade das portas criptografada seria a configuração que alguém acha que
+  // está protegida e não está — e o gateway, que fala com as três, escolhe o
+  // esquema por UMA linha (ver `upstreams.ts`).
+  const tls = readTlsMaterial(environment, 'laboratory')
+
+  const graphql: GraphQLEndpoint = await createGraphQLEndpoint(connection.database, {
+    ...(overrides.graphql ?? {}),
+    ...(tls === null ? {} : { tls: { key: tls.key, cert: tls.cert } }),
+  })
   const graphqlAddress = await listen(graphql.server, ports.graphql)
 
   const notifications: NotificationEndpoint = await startNotificationEndpoint(
     hub,
     ports.notifications,
+    tls === null ? null : { key: tls.key, cert: tls.cert },
   )
 
   const httpServer: Server = createJsonServer({
     routes: laboratoryRoutes(connection.database, dependencies),
     translateError: translateLaboratoryError,
+    ...(tls === null ? {} : { tls: { key: tls.key, cert: tls.cert } }),
   })
   const httpAddress = await listen(httpServer, ports.http)
 

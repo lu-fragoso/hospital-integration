@@ -216,3 +216,29 @@ export async function registerPatient(
     }
   })
 }
+
+/**
+ * DE QUEM É ESTA PRESCRIÇÃO — a pergunta que o GATEWAY faz, e só ele.
+ *
+ * Ela existe porque autorizar por RECURSO exige saber de quem o recurso é, e o
+ * gateway não enxerga o schema `ehr`: ele conecta como `gateway_app`, que tem
+ * `USAGE` em `audit` e em mais nada (migration 014). O preço da §7.4 na camada
+ * de autorização é esta chamada a mais, e ela está declarada em
+ * `apps/gateway/src/ownership.ts`.
+ *
+ * ELA DEVOLVE O MÍNIMO: o identificador do paciente, e nada do conteúdo da
+ * prescrição. É o que a decisão precisa e é tudo o que ela precisa — uma rota
+ * de posse que devolvesse o recurso inteiro seria a leitura acontecendo ANTES
+ * da autorização, que é exatamente o que ela existe para evitar.
+ */
+export async function ownerOfPrescription(
+  database: Kysely<EhrDatabase>,
+  prescriptionId: string,
+): Promise<string | null> {
+  const head = await database
+    .selectFrom('prescriptions')
+    .select('patient_id')
+    .where('id', '=', prescriptionId)
+    .executeTakeFirst()
+  return head?.patient_id ?? null
+}

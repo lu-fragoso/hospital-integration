@@ -17,11 +17,13 @@
     "evidence:denied-join": "node --enable-source-maps -r ./tools/swc-register.cjs scripts/denied-join.ts",
     "check:dependency-versions": "node --enable-source-maps -r ./tools/swc-register.cjs scripts/check-dependency-versions.ts",
     "check:traceability": "node --enable-source-maps -r ./tools/swc-register.cjs scripts/check-traceability.ts",
+    "evidence:trust-roots": "node --enable-source-maps -r ./tools/swc-register.cjs scripts/trust-roots.ts",
     "benchmark:patient-history": "node --enable-source-maps -r ./tools/swc-register.cjs benchmark/patient-history/run.ts",
     "benchmark:saga-debuggability": "node --enable-source-maps -r ./tools/swc-register.cjs benchmark/saga-debuggability/run.ts",
     "demo:prescription": "node --enable-source-maps -r ./tools/swc-register.cjs scripts/demo-prescription.ts",
     "demo:saga": "node --enable-source-maps -r ./tools/swc-register.cjs scripts/demo-saga.ts",
-    "demo:laboratory": "node --enable-source-maps -r ./tools/swc-register.cjs scripts/demo-laboratory.ts"
+    "demo:laboratory": "node --enable-source-maps -r ./tools/swc-register.cjs scripts/demo-laboratory.ts",
+    "demo:gateway": "node --enable-source-maps -r ./tools/swc-register.cjs scripts/demo-gateway.ts"
   },
   "devDependencies": {
     "@swc/core": "^1.16.32",

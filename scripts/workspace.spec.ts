@@ -98,8 +98,11 @@ describe('the workspace packages resolve by their published names', () => {
       'laboratory_app',
       'readmodel_app',
       'saga_app',
+      // O GATEWAY, da Fase 3b. É o único role de aplicação sem schema
+      // próprio: ele não tem dado, tem decisão. Ver a migration 014.
+      'gateway_app',
     ])
-    expect(MIGRATION_ROLES).toHaveLength(7)
+    expect(MIGRATION_ROLES).toHaveLength(8)
     expect(SEEDED_STOCK.map((item) => item.medicationId)).toEqual([
       'MED-00001',
       'MED-00002',

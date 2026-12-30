@@ -69,7 +69,7 @@ describe('every pooled connection is checked, not only the first', () => {
   it('knows a password variable for every migration role', () => {
     // Piso sobre a lista de roles: um role novo sem variável de senha só
     // apareceria na primeira conexão dele, em produção.
-    expect(MIGRATION_ROLES.length).toBe(7)
+    expect(MIGRATION_ROLES.length).toBe(8)
   })
 })
 

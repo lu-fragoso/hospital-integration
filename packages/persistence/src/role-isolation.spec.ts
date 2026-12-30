@@ -86,6 +86,16 @@ const environment = localEnvironment()
 let ehr: Client
 let pharmacy: Client
 let admin: Client
+/**
+ * O ROLE DO GATEWAY, acrescentado na Fase 3b.
+ *
+ * Ele existe nesta suíte pelo que NÃO pode: a camada que decide "este médico
+ * pode ler este exame?" não enxerga o schema de serviço nenhum. É isso que
+ * obriga o gateway a PERGUNTAR a posse ao serviço dono, pagando uma chamada
+ * a mais — o preço que a §7.4 cobra da autorização, declarado na migration
+ * 014 e em `apps/gateway/src/ownership.ts`.
+ */
+let gateway: Client
 
 beforeAll(async () => {
   // Idempotente: num banco já migrado isto confere os checksums e não reaplica
@@ -94,10 +104,11 @@ beforeAll(async () => {
   ehr = await connectAs('ehr_app', environment)
   pharmacy = await connectAs('pharmacy_app', environment)
   admin = await connectAs('admin', environment)
+  gateway = await connectAs('gateway_app', environment)
 })
 
 afterAll(async () => {
-  await Promise.all([ehr?.end(), pharmacy?.end(), admin?.end()])
+  await Promise.all([ehr?.end(), pharmacy?.end(), admin?.end(), gateway?.end()])
 })
 
 describe('the connection is who the test says it is', () => {
@@ -203,12 +214,40 @@ describe('the cross-service read is denied by the database', () => {
 
 describe('the audit trail is append-only, and the database is what imposes it', () => {
   it('ehr_app may insert into audit.access_log', async () => {
+    // AS TRÊS COLUNAS NOVAS SÃO DA MIGRATION 015, e elas são `NOT NULL` sem
+    // default: um `INSERT` que esquecesse `transport` falharia em vez de
+    // gravar "rest" para um acesso que veio por gRPC. É por isso que esta
+    // linha mudou nesta fase, e a mudança aparece no diff.
     const inserted = await ehr.query<{ id: string }>(
-      `INSERT INTO audit.access_log (subject, resource, action, decision)
-       VALUES ('CRM/MG 100001', 'ehr.prescriptions/PRE-00001', 'read', 'allow')
+      `INSERT INTO audit.access_log
+         (subject, resource, resource_id, action, transport, policy, decision)
+       VALUES ('CRM/MG 100001', 'prescription', 'PRE-00001', 'read', 'rest',
+               'physician.prescription.read', 'allow')
        RETURNING id`,
     )
     expect(inserted.rows).toHaveLength(1)
+  })
+
+  it('refuses a row with no transport, because the column has no default', async () => {
+    const error = await denial(
+      ehr,
+      `INSERT INTO audit.access_log (subject, resource, resource_id, action, policy, decision)
+       VALUES ('CRM/MG 100001', 'prescription', 'PRE-00001', 'read', 'p', 'allow')`,
+    )
+    // `23502` é `not_null_violation`. O código, nunca a mensagem.
+    expect(error.code).toBe('23502')
+  })
+
+  it('refuses a transport the platform does not have', async () => {
+    const error = await denial(
+      ehr,
+      `INSERT INTO audit.access_log
+         (subject, resource, resource_id, action, transport, policy, decision)
+       VALUES ('CRM/MG 100001', 'prescription', 'PRE-00001', 'read', 'carrier-pigeon', 'p', 'allow')`,
+    )
+    // `23514` é `check_violation`: o `CHECK` da migration 015 é a terceira
+    // declaração do conjunto `TRANSPORTS`, e as três têm de concordar.
+    expect(error.code).toBe('23514')
   })
 
   it('ehr_app may NOT update it: 42501', async () => {
@@ -258,6 +297,61 @@ describe('a table created by a LATER migration: the grant choice, under test', (
   })
 })
 
+describe('the gateway writes the trail and reads no service schema', () => {
+  // ESTE BLOCO É A PROVA DO PREÇO. O gateway decide por RECURSO e, para isso,
+  // precisa saber de quem o recurso é — e ele NÃO CONSEGUE perguntar ao banco.
+  // As três negações abaixo são o motivo pelo qual existe uma rota de posse
+  // em cada serviço dono.
+  it('gateway_app is gateway_app, and is not a superuser', async () => {
+    const identity = await assertConnectedAs(gateway, 'gateway_app', 'gateway_app')
+    expect(identity.isSuperuser).toBe(false)
+  })
+
+  it('may insert a read into audit.access_log', async () => {
+    const inserted = await gateway.query<{ id: string }>(
+      `INSERT INTO audit.access_log
+         (subject, resource, resource_id, action, transport, policy, decision)
+       VALUES ('physician-with-care', 'exam', 'PAT-0001', 'read', 'graphql',
+               'physician.exam.read', 'allow')
+       RETURNING id`,
+    )
+    expect(inserted.rows).toHaveLength(1)
+  })
+
+  it('may NOT update the trail it writes: 42501', async () => {
+    const error = await denial(gateway, "UPDATE audit.access_log SET decision = 'allow'")
+    expect(error.code).toBe(INSUFFICIENT_PRIVILEGE)
+  })
+
+  it('may NOT delete from it either: 42501', async () => {
+    const error = await denial(gateway, 'DELETE FROM audit.access_log')
+    expect(error.code).toBe(INSUFFICIENT_PRIVILEGE)
+  })
+
+  it('cannot read ehr.prescriptions: 42501', async () => {
+    const error = await denial(gateway, 'SELECT * FROM ehr.prescriptions')
+    expect(error.code).toBe(INSUFFICIENT_PRIVILEGE)
+  })
+
+  it('cannot read laboratory.exams either, which is why ownership costs a call', async () => {
+    const error = await denial(gateway, 'SELECT * FROM laboratory.exams')
+    expect(error.code).toBe(INSUFFICIENT_PRIVILEGE)
+  })
+
+  it('cannot read pharmacy.stock_items: 42501', async () => {
+    const error = await denial(gateway, 'SELECT * FROM pharmacy.stock_items')
+    expect(error.code).toBe(INSUFFICIENT_PRIVILEGE)
+  })
+
+  it('CONTROL: it reads the trail it writes, so the denials above are about the schemas', async () => {
+    // Sem este controle, as cinco negações acima passariam igualmente contra
+    // um role sem permissão nenhuma — e "o gateway escreve a trilha e não lê
+    // os serviços" seria metade de uma frase.
+    const read = await gateway.query('SELECT count(*) FROM audit.access_log')
+    expect(read.rowCount).toBe(1)
+  })
+})
+
 describe('the migration ledger is out of reach of the application roles', () => {
   it('ehr_app cannot read it', async () => {
     // Se o serviço pudesse editar o ledger, ele poderia fazer uma migration
@@ -286,6 +380,11 @@ describe('the migration ledger is out of reach of the application roles', () => 
       { filename: '011-pharmacy-saga-log-and-compensation.sql', applied_as: 'pharmacy_app' },
       { filename: '012-saga-orchestration-log.sql', applied_as: 'saga_app' },
       { filename: '013-laboratory-exams-and-reports.sql', applied_as: 'laboratory_app' },
+      // A Fase 3b acrescentou duas, e cada uma pelo role que ela declara: o
+      // superusuário cria o role (CREATE ROLE não é delegável) e o dono da
+      // auditoria concede o que o gateway pode fazer na trilha dele.
+      { filename: '014-gateway-role.sql', applied_as: 'admin' },
+      { filename: '015-audit-read-access.sql', applied_as: 'audit_owner' },
     ])
   })
 })

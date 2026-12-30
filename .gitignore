@@ -46,3 +46,5 @@ Thumbs.db
 # actions/checkout recusa sair dele. Nunca versionados: o que fixa a versao
 # deles e o SHA em docs/traceability.json.
 siblings/
+.tls/
+.tls-suite/

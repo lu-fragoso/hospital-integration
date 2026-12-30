@@ -175,14 +175,24 @@ export async function startGrpcServer(
   server: grpc.Server,
   port: number,
   host = '0.0.0.0',
+  /**
+   * TLS, chegado como DADO. A Fase 1 escreveu aqui "sem TLS: a rede do compose
+   * é a fronteira desta fase, e TLS entre processos é assunto da Fase 3". A
+   * Fase 3 chegou: com `HOSPITAL_TLS_DIR` ligado, a 4021 atende TLS com o
+   * certificado da Farmácia, assinado pela CA interna gerada na subida — e o
+   * gateway valida contra essa CA, nunca contra o armazém do sistema.
+   */
+  tls: { readonly key: string; readonly cert: string } | null = null,
 ): Promise<number> {
+  const credentials =
+    tls === null
+      ? grpc.ServerCredentials.createInsecure()
+      : grpc.ServerCredentials.createSsl(null, [
+          { private_key: Buffer.from(tls.key, 'utf8'), cert_chain: Buffer.from(tls.cert, 'utf8') },
+        ])
   return new Promise<number>((resolve, reject) => {
-    server.bindAsync(
-      `${host}:${port}`,
-      // Sem TLS: a rede do compose é a fronteira desta fase, e TLS entre
-      // processos é assunto da Fase 3, declarado como não construído até lá.
-      grpc.ServerCredentials.createInsecure(),
-      (error, bound) => (error === null ? resolve(bound) : reject(error)),
+    server.bindAsync(`${host}:${port}`, credentials, (error, bound) =>
+      error === null ? resolve(bound) : reject(error),
     )
   })
 }

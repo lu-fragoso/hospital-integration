@@ -45,6 +45,7 @@ import {
   type StepInvocation,
 } from '@hospital/saga'
 import type { Environment } from '@hospital/persistence'
+import { readTlsMaterial } from '@hospital/security'
 import type { Kysely } from 'kysely'
 import type { Pool } from 'pg'
 import { openPharmacyDatabase, type PharmacyDatabase } from './database.ts'
@@ -142,12 +143,22 @@ export async function startPharmacy(
   )
   const pump = new MessagingPump(relay, [consumer])
 
+  // Ver o comentário equivalente no Prontuário: TLS é ligado por ambiente, e
+  // a ausência da variável é texto claro declarado, nunca um fallback.
+  const tls = readTlsMaterial(environment, 'pharmacy')
+
   const grpcServer: grpc.Server = createPharmacyGrpcServer(dependencies, faultPlan)
-  const boundGrpcPort = await startGrpcServer(grpcServer, ports.grpc)
+  const boundGrpcPort = await startGrpcServer(
+    grpcServer,
+    ports.grpc,
+    '0.0.0.0',
+    tls === null ? null : { key: tls.key, cert: tls.cert },
+  )
 
   const httpServer: Server = createJsonServer({
     routes: [...pharmacyRoutes(connection.database, pump), ...faultInjectionRoutes(faultPlan)],
     translateError: translatePharmacyError,
+    ...(tls === null ? {} : { tls: { key: tls.key, cert: tls.cert } }),
   })
   const address = await listen(httpServer, ports.http)
 

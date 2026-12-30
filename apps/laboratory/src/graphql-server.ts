@@ -29,8 +29,8 @@
 // noutra. Nada deste serviço entra em artefato versionado hoje; a linha está
 // aqui para que, no dia em que entrar, ela não comece a oscilar em silêncio —
 // e porque devolver stack ao cliente é devolver a planta do servidor.
-import type { Server } from 'node:http'
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { createServer as createSecureServer } from 'node:https'
 import { Buffer } from 'node:buffer'
 import { ApolloServer, HeaderMap } from '@apollo/server'
 import { LABORATORY_GRAPHQL_PATH, loadLaboratorySdl } from '@hospital/contracts'
@@ -58,6 +58,14 @@ export interface GraphQLEndpoint {
 export interface GraphQLOptions {
   /** Repassado a `createLoaders`. Só o spec do N+1 passa alguma coisa aqui. */
   readonly loaders?: LoaderOptions
+  /**
+   * TLS. Presente: a 4032 atende HTTPS. Ausente: texto claro.
+   *
+   * Ele chega como DADO (duas strings PEM) e não como diretório: quem lê do
+   * disco é `@hospital/security`, e a raiz de composição do serviço liga os
+   * dois. É a mesma inversão de `createJsonServer`.
+   */
+  readonly tls?: { readonly key: string; readonly cert: string }
 }
 
 export async function createGraphQLEndpoint(
@@ -76,9 +84,18 @@ export async function createGraphQLEndpoint(
 
   let latest: LaboratoryRepository | null = null
 
-  const server = createServer((request: IncomingMessage, response: ServerResponse) => {
+  const onRequest = (request: IncomingMessage, response: ServerResponse): void => {
     void handle(request, response)
-  })
+  }
+  // `https.Server` estende `http.Server`: o tipo continua um só e o resto
+  // deste arquivo não tem ramo nenhum por causa de TLS.
+  const server: Server =
+    options.tls === undefined
+      ? createServer(onRequest)
+      : (createSecureServer(
+          { key: options.tls.key, cert: options.tls.cert },
+          onRequest,
+        ) as Server)
 
   async function handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const url = new URL(request.url ?? '/', 'http://laboratory.invalid')

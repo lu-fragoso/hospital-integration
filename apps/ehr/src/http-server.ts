@@ -47,7 +47,13 @@ import {
   type IssuePrescriptionCommand,
   type PrescriptionLineRequest,
 } from './issue-prescription.ts'
-import { patientOf, prescriptionOf, prescriptionsOf, registerPatient } from './queries.ts'
+import {
+  ownerOfPrescription,
+  patientOf,
+  prescriptionOf,
+  prescriptionsOf,
+  registerPatient,
+} from './queries.ts'
 
 export function translateEhrError(error: unknown): JsonResponse | null {
   if (
@@ -225,6 +231,19 @@ export function ehrRoutes(dependencies: EhrRouteDependencies): readonly Route[] 
         status: 200,
         body: await prescriptionOf(database, request.params['id'] ?? ''),
       }),
+    },
+    {
+      // A ROTA DE POSSE — ela existe para o GATEWAY e para mais ninguém. O
+      // motivo, o custo e o gatilho estão em `apps/gateway/src/ownership.ts`
+      // e na migration 014. Ela devolve o paciente e NADA da prescrição.
+      method: 'GET',
+      path: '/internal/ownership/prescriptions/:id',
+      handler: async (request) => {
+        const id = request.params['id'] ?? ''
+        const patientId = await ownerOfPrescription(database, id)
+        if (patientId === null) throw new UnknownPrescription(id)
+        return { status: 200, body: { resource: 'prescription', id, patientId } }
+      },
     },
     {
       // S4, COMO COMANDO. É por aqui que o mediador marca a receita atendida;

@@ -27,8 +27,17 @@
 //     yarn db:migrate
 //     yarn demo:saga
 import { localEnvironment, INSUFFICIENT_STOCK_DEMAND, INSUFFICIENT_STOCK_MEDICATION } from '@hospital/persistence'
+import { jsonCall } from '@hospital/messaging'
+import { internalTls } from './internal-tls.ts'
 
 const environment = localEnvironment()
+
+// A CA INTERNA, quando ela existe. Desde a Fase 3b os serviços atendem TLS no
+// compose, e um cliente do host precisa dizer em qual raiz confia — o armazém
+// do sistema não conhece esta, e não deve. Ausente, tudo continua em texto
+// claro, que é como a suíte e o benchmark rodam.
+const tls = internalTls()
+
 
 function endpoint(host: string, port: string): string {
   const resolved = environment[host]
@@ -36,7 +45,7 @@ function endpoint(host: string, port: string): string {
   if (resolved === undefined || number === undefined) {
     throw new Error(`${host} and ${port} must be set; this demonstration has no default address`)
   }
-  return `http://${resolved}:${number}`
+  return `${tls.scheme}://${resolved}:${number}`
 }
 
 const EHR = endpoint('EHR_HTTP_HOST', 'EHR_HTTP_PORT')
@@ -48,15 +57,14 @@ function line(text = ''): void {
 }
 
 async function call(method: string, url: string, body?: unknown): Promise<unknown> {
-  const response = await fetch(url, {
+  const outcome = await jsonCall(url, {
     method,
-    headers: body === undefined ? {} : { 'content-type': 'application/json' },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    ...(tls.certificateAuthority === null ? {} : { ca: tls.certificateAuthority }),
   })
-  const text = await response.text()
-  const parsed: unknown = text.length === 0 ? null : JSON.parse(text)
-  if (response.status >= 400) {
-    throw new Error(`${method} ${url} answered ${response.status}: ${text}`)
+  const parsed: unknown = outcome.body
+  if (outcome.status >= 400) {
+    throw new Error(`${method} ${url} answered ${outcome.status}: ${JSON.stringify(parsed)}`)
   }
   return parsed
 }

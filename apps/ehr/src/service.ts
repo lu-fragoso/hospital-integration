@@ -45,6 +45,7 @@ import {
   type StepInvocation,
 } from '@hospital/saga'
 import type { Environment } from '@hospital/persistence'
+import { readTlsMaterial } from '@hospital/security'
 import type { Kysely } from 'kysely'
 import { openEhrDatabase, type EhrDatabase } from './database.ts'
 import { ehrRoutes, stepOfEhrRoute, translateEhrError } from './http-server.ts'
@@ -141,6 +142,12 @@ export async function startEhr(
   )
   const pump = new MessagingPump(relay, [consumer])
 
+  // TLS, QUANDO O AMBIENTE O LIGA. `readTlsMaterial` devolve `null` com
+  // `HOSPITAL_TLS_DIR` ausente — texto claro, que é o que a suíte e o
+  // benchmark usam — e LANÇA se a variável estiver presente e o arquivo
+  // faltar. Não há meio-termo: "tenta TLS e serve em claro se não achar" é
+  // como um ambiente roda sem criptografia durante meses.
+  const tls = readTlsMaterial(environment, 'ehr')
   const httpServer: Server = createJsonServer({
     routes: [
       ...ehrRoutes({ database: connection.database, issue, outcomes, patientIds, clock, pump }),
@@ -148,6 +155,7 @@ export async function startEhr(
     ],
     translateError: translateEhrError,
     beforeHandler: faultInjectingBeforeHandler(faultPlan, stepOfEhrRoute),
+    ...(tls === null ? {} : { tls: { key: tls.key, cert: tls.cert } }),
   })
   const address = await listen(httpServer, ehrHttpPortFrom(environment))
 

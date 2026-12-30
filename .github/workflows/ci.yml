@@ -73,24 +73,34 @@ jobs:
       # Dockerfile que quebra no dia em que alguém mais precisa dele — e o modo
       # de falha típico é o `.proto`, que é lido em RUNTIME e some quando a
       # cópia para dentro da imagem é seletiva demais.
-      - name: bring up postgres, rabbitmq, the three services and the mediator
+      - name: bring up the whole platform, the gateway and keycloak included
         run: docker compose up -d --build --wait
 
       # "O gateway é a única entrada" (§7.5), como COMANDO QUE FALHA. No perfil
       # padrão os serviços não publicam porta ao host; se este `curl` conectar,
       # a afirmação do README é falsa e o build para aqui.
-      - name: the services publish no host port in the default profile
+      - name: the services publish no host port, and the gateway does
         run: |
-          for port in 4010 4030 4032 4033 4040; do
+          for port in 4010 4020 4021 4030 4032 4033 4040; do
             if curl -sS --max-time 5 "http://localhost:$port/health"; then
               echo "something answered on host port $port: the single-entrance claim is false."
               exit 1
             fi
             echo "curl against $port did not connect, which is what the README says."
           done
-          docker compose exec -T ehr node -e "fetch('http://ehr:4010/health').then(r=>r.text()).then(t=>console.log('from inside the network:', t))"
-          docker compose exec -T orchestrator node -e "fetch('http://orchestrator:4040/health').then(r=>r.text()).then(t=>console.log('from inside the network:', t))"
-          docker compose exec -T laboratory node -e "fetch('http://laboratory:4030/health').then(r=>r.text()).then(t=>console.log('from inside the network:', t))"
+          # E a outra metade da afirmação: a 4000 RESPONDE, por HTTPS, com o
+          # certificado da CA interna gerada na subida. Sem esta linha, "os
+          # serviços não publicam porta" passaria verde numa plataforma que
+          # não subiu.
+          curl -sS --max-time 10 --cacert ./.tls/internal-ca.crt https://localhost:4000/health
+          echo
+          # De DENTRO da rede eles respondem, e agora em TLS. O `fetch` do Node
+          # não aceita uma CA por chamada; `node:https` aceita.
+          for service in ehr:4010 laboratory:4030 orchestrator:4040; do
+            name="${service%%:*}"
+            port="${service##*:}"
+            docker compose exec -T "$name" node -e "const h=require('https'),f=require('fs');h.get({host:'$name',port:$port,path:'/health',ca:f.readFileSync('/certs/internal-ca.crt')},r=>{let b='';r.on('data',c=>b+=c);r.on('end',()=>console.log('from inside the network, over TLS:', b))})"
+          done
 
       # Uma conexão por migration, como o role que cada arquivo declara. A
       # saída deste passo é a evidência de que elas não foram aplicadas como
@@ -152,6 +162,19 @@ jobs:
         run: |
           yarn benchmark:saga-debuggability
           git diff --exit-code benchmark/
+
+      # AS DUAS RAÍZES DE CONFIANÇA, CONTRA O KEYCLOAK DE VERDADE. A suíte
+      # prova o mecanismo e a configuração sem Keycloak nenhum; este passo
+      # prova a terceira coisa, que precisa do container: o JWKS REAL do realm
+      # não publica a chave da fixture, e um token assinado por ela é recusado
+      # com `unknown_key`. Ver `scripts/trust-roots.ts`.
+      - run: yarn evidence:trust-roots
+
+      # O FLUXO AUTENTICADO PONTA A PONTA, com token REAL do Keycloak: a
+      # leitura autorizada pelos três transportes do exame, a negação por RBAC,
+      # as linhas de auditoria e o comando gRPC. É a saída que o relatório da
+      # fase cola.
+      - run: yarn demo:gateway
 
       # A saída da evidência da §7.3 fica no log do CI, e não só na máquina de
       # quem escreveu o README. Se o `JOIN` um dia passar a rodar, este passo

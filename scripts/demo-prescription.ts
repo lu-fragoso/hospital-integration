@@ -14,6 +14,8 @@
 // NENHUM `sleep`. O que move as mensagens é `POST /internal/messaging/pump`,
 // chamado explicitamente, e o laço para quando os dois serviços dizem que não
 // têm mais o que fazer. É o mesmo caminho que a suíte e o benchmark usam.
+import { jsonCall } from '@hospital/messaging'
+import { internalTls } from './internal-tls.ts'
 import { localEnvironment, type Environment } from '@hospital/persistence'
 
 function required(environment: Environment, variable: string): string {
@@ -33,18 +35,22 @@ interface Call {
   readonly body: unknown
 }
 
+// A CA INTERNA, quando ela existe. Desde a Fase 3b os serviços atendem TLS no
+// compose, e um cliente do host precisa dizer em qual raiz confia — o armazém
+// do sistema não conhece esta, e não deve. Ausente, tudo continua em texto
+// claro, que é como a suíte e o benchmark rodam.
+const tls = internalTls()
+
 async function call(method: string, url: string, body?: unknown): Promise<Call> {
-  const response = await fetch(url, {
+  const outcome = await jsonCall(url, {
     method,
-    headers: body === undefined ? {} : { 'content-type': 'application/json' },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    ...(tls.certificateAuthority === null ? {} : { ca: tls.certificateAuthority }),
   })
-  const text = await response.text()
-  const parsed: unknown = text.length === 0 ? null : JSON.parse(text)
   out(`  ${method.padEnd(4)} ${url}`)
-  out(`  ${String(response.status).padEnd(4)} ${JSON.stringify(parsed)}`)
-  if (!response.ok) throw new Error(`${method} ${url} answered ${response.status}`)
-  return { status: response.status, body: parsed }
+  out(`  ${String(outcome.status).padEnd(4)} ${JSON.stringify(outcome.body)}`)
+  if (outcome.status >= 400) throw new Error(`${method} ${url} answered ${outcome.status}`)
+  return { status: outcome.status, body: outcome.body }
 }
 
 interface PumpBody {
@@ -61,8 +67,8 @@ interface IssuedBody {
 
 async function main(): Promise<void> {
   const environment = localEnvironment()
-  const ehr = `http://${required(environment, 'EHR_HTTP_HOST')}:${required(environment, 'EHR_HTTP_PORT')}`
-  const pharmacy = `http://${required(environment, 'PHARMACY_HTTP_HOST')}:${required(environment, 'PHARMACY_HTTP_PORT')}`
+  const ehr = `${tls.scheme}://${required(environment, 'EHR_HTTP_HOST')}:${required(environment, 'EHR_HTTP_PORT')}`
+  const pharmacy = `${tls.scheme}://${required(environment, 'PHARMACY_HTTP_HOST')}:${required(environment, 'PHARMACY_HTTP_PORT')}`
 
   out('A prescription crossing two services, two processes, one broker and two database roles.')
   out('')
@@ -133,10 +139,14 @@ async function main(): Promise<void> {
 }
 
 async function callQuiet(method: string, url: string): Promise<unknown> {
-  const response = await fetch(url, { method })
-  const text = await response.text()
-  if (!response.ok) throw new Error(`${method} ${url} answered ${response.status}: ${text}`)
-  return JSON.parse(text) as unknown
+  const outcome = await jsonCall(url, {
+    method,
+    ...(tls.certificateAuthority === null ? {} : { ca: tls.certificateAuthority }),
+  })
+  if (outcome.status >= 400) {
+    throw new Error(`${method} ${url} answered ${outcome.status}: ${JSON.stringify(outcome.body)}`)
+  }
+  return outcome.body
 }
 
 main().catch((error: unknown) => {

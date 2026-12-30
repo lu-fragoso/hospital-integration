@@ -1,0 +1,154 @@
+{
+  "realm": "hospital",
+  "enabled": true,
+  "sslRequired": "none",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": false,
+  "accessTokenLifespan": 900,
+  "roles": {
+    "realm": [
+      { "name": "physician", "description": "O medico assistente. Ve os pacientes sob sua responsabilidade." },
+      { "name": "pharmacist", "description": "O farmaceutico. Dispensa, e nao le prontuario." },
+      { "name": "patient", "description": "O paciente. Ve o SEU registro e nada mais." }
+    ]
+  },
+  "components": {
+    "org.keycloak.userprofile.UserProfileProvider": [
+      {
+        "providerId": "declarative-user-profile",
+        "subComponents": {},
+        "config": {
+          "kc.user.profile.config": [
+            "{\"attributes\":[{\"name\":\"username\",\"displayName\":\"${username}\",\"validations\":{\"length\":{\"min\":3,\"max\":255},\"username-prohibited-characters\":{},\"up-username-not-idn-homograph\":{}},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"email\",\"displayName\":\"${email}\",\"validations\":{\"email\":{},\"length\":{\"max\":255}},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"patient_id\",\"displayName\":\"Patient id\",\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\"]},\"multivalued\":false},{\"name\":\"practitioner_id\",\"displayName\":\"Practitioner id\",\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\"]},\"multivalued\":false},{\"name\":\"patients_under_care\",\"displayName\":\"Patients under care\",\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\"]},\"multivalued\":true}],\"groups\":[]}"
+          ]
+        }
+      }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "hospital-gateway",
+      "name": "Hospital Integration Gateway",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": false,
+      "redirectUris": ["http://localhost:4080/*", "https://localhost:4000/*"],
+      "webOrigins": ["*"],
+      "fullScopeAllowed": true,
+      "attributes": {
+        "access.token.lifespan": "900"
+      },
+      "protocolMappers": [
+        {
+          "name": "gateway-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "hospital-gateway",
+            "id.token.claim": "false",
+            "access.token.claim": "true"
+          }
+        },
+        {
+          "name": "patient-id",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "patient_id",
+            "claim.name": "patient_id",
+            "jsonType.label": "String",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "false"
+          }
+        },
+        {
+          "name": "practitioner-id",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "practitioner_id",
+            "claim.name": "practitioner_id",
+            "jsonType.label": "String",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "false"
+          }
+        },
+        {
+          "name": "patients-under-care",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "patients_under_care",
+            "claim.name": "patients_under_care",
+            "jsonType.label": "String",
+            "multivalued": "true",
+            "aggregate.attrs": "true",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "false"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "dr.alves",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Ana",
+      "lastName": "Alves",
+      "credentials": [{ "type": "password", "value": "dr.alves", "temporary": false }],
+      "realmRoles": ["physician"],
+      "attributes": {
+        "practitioner_id": ["CRM/MG 100001"],
+        "patients_under_care": ["PAT-0001"]
+      }
+    },
+    {
+      "username": "dr.bueno",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Bruno",
+      "lastName": "Bueno",
+      "credentials": [{ "type": "password", "value": "dr.bueno", "temporary": false }],
+      "realmRoles": ["physician"],
+      "attributes": {
+        "practitioner_id": ["CRM/MG 100002"],
+        "patients_under_care": ["PAT-0002"]
+      }
+    },
+    {
+      "username": "farm.costa",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Carla",
+      "lastName": "Costa",
+      "credentials": [{ "type": "password", "value": "farm.costa", "temporary": false }],
+      "realmRoles": ["pharmacist"],
+      "attributes": {
+        "practitioner_id": ["CRF/MG 200001"]
+      }
+    },
+    {
+      "username": "pac.duarte",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Daniel",
+      "lastName": "Duarte",
+      "credentials": [{ "type": "password", "value": "pac.duarte", "temporary": false }],
+      "realmRoles": ["patient"],
+      "attributes": {
+        "patient_id": ["PAT-0001"]
+      }
+    }
+  ]
+}

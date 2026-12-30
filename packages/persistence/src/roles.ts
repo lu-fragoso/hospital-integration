@@ -17,6 +17,14 @@ export const APPLICATION_ROLES = [
   // o orquestrador por acidente de localização, e a comparação com a
   // coreografia ficaria viciada. Ver a migration 009.
   'saga_app',
+  // O GATEWAY, acrescentado na Fase 3b. Ele é o único role de aplicação SEM
+  // SCHEMA PRÓPRIO, e a ausência é a decisão: ele não tem dado, tem decisão.
+  // O que ele pode no banco é `INSERT` e `SELECT` em `audit` — e `role-isolation.spec.ts`
+  // assere que `SELECT` em `ehr`, `pharmacy` e `laboratory` é negado com
+  // `42501`, porque um gateway que enxergasse o schema dos serviços seria o
+  // quinto serviço a atravessar a fronteira que este repositório demonstra.
+  // Ver a migration 014.
+  'gateway_app',
 ] as const
 
 export type ApplicationRole = (typeof APPLICATION_ROLES)[number]
