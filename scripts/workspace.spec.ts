@@ -28,13 +28,15 @@ import { EXCHANGE, EVENT_TYPES, PHARMACY_SERVICE_NAME } from '@hospital/contract
 import { Crm, Dosage, PrescriptionId } from '@hospital/domain'
 import { APPLICATION_ROLES, MIGRATION_ROLES, SEEDED_STOCK } from '@hospital/persistence'
 import { CountingClock, isoUtc } from '@hospital/messaging'
-import { PRESCRIPTION_FLOW_ROUTING_KEYS } from '@hospital/ehr'
+import { EHR_SAGA_QUEUE_BASE } from '@hospital/ehr'
 import { RESERVE_STOCK_CONSUMER } from '@hospital/pharmacy'
+import { STEP_NAMES } from '@hospital/saga'
+import { FORWARD_STEPS } from '@hospital/saga/orchestration'
 
 describe('the workspace packages resolve by their published names', () => {
   it('resolves @hospital/contracts', () => {
     expect(EXCHANGE).toBe('hospital.events')
-    expect(EVENT_TYPES.length).toBe(4)
+    expect(EVENT_TYPES.length).toBe(11)
   })
 
   it('resolves @hospital/domain, and the ported model actually runs here', () => {
@@ -60,11 +62,23 @@ describe('the workspace packages resolve by their published names', () => {
     // dois serviços importam `@hospital/contracts`, e o `tsc` da raiz cruza os
     // três numa execução só.
     expect(PHARMACY_SERVICE_NAME).toBe('hospital.pharmacy.v1.PharmacyCommandService')
-    expect([...PRESCRIPTION_FLOW_ROUTING_KEYS]).toEqual([
-      'prescription.created',
-      'dispensation.confirmed',
-    ])
+    expect(EHR_SAGA_QUEUE_BASE).toBe('ehr.saga-reactions')
     expect(RESERVE_STOCK_CONSUMER).toBe('pharmacy.reserve-stock')
+  })
+
+  it('resolves @hospital/saga by its name, and its orchestration by its subpath', () => {
+    // O SUBCAMINHO É A FRONTEIRA. `@hospital/saga` dá os sete passos a quem
+    // quiser; `@hospital/saga/orchestration` dá a ORDEM deles, e é por isso
+    // que a regra `only-the-orchestrator-knows-the-sequence` consegue proibir
+    // um serviço de chegar lá. Se os dois entrassem pelo mesmo índice, não
+    // haveria onde cortar.
+    expect(STEP_NAMES).toHaveLength(7)
+    expect(FORWARD_STEPS.map((step) => step.name)).toEqual([
+      'CreatePrescription',
+      'ReserveStock',
+      'ConfirmDispensation',
+      'MarkPrescriptionFulfilled',
+    ])
   })
 
   it('resolves @hospital/persistence', () => {
@@ -73,8 +87,9 @@ describe('the workspace packages resolve by their published names', () => {
       'pharmacy_app',
       'laboratory_app',
       'readmodel_app',
+      'saga_app',
     ])
-    expect(MIGRATION_ROLES).toHaveLength(6)
+    expect(MIGRATION_ROLES).toHaveLength(7)
     expect(SEEDED_STOCK.map((item) => item.medicationId)).toEqual([
       'MED-00001',
       'MED-00002',

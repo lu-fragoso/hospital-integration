@@ -63,9 +63,41 @@ const parsed =
     ? /** @type {import('dependency-cruiser').ICruiseResult} */ (JSON.parse(result.output))
     : result.output
 
+// AS ARESTAS QUE NÃO RESOLVERAM, e por que elas saem daqui.
+//
+// Uma dependência que o resolvedor não encontra NÃO ENTRA NO GRAFO — e uma
+// regra cujo alvo não está no grafo nunca dispara, que é o pior defeito que
+// este repositório reconhece. Aconteceu de verdade na Fase 2: o resolvedor do
+// `dependency-cruiser` não lê o campo `exports` do `package.json`, e o import
+// `@hospital/messaging/in-process` ficava sem resolver. A regra que proíbe os
+// specs de compensação de alcançá-lo passava verde SOBRE A VIOLAÇÃO.
+//
+// Agora cada especificador DO WORKSPACE que não resolve é reportado, e
+// `scripts/dependency-rules.spec.ts` falha se houver algum.
+//
+// O ESCOPO É O WORKSPACE — `@hospital/*` e caminhos relativos — e não o
+// ecossistema inteiro. Dois pacotes de terceiros (`unplugin-swc` e o
+// `config-utl` do próprio `dependency-cruiser`) são ESM com `exports` e não
+// resolvem pelo mesmo motivo; eles não são alvo de regra nenhuma, e exigir que
+// resolvam transformaria este guarda num aviso que alguém desliga. O que as
+// regras deste repositório proíbem está todo dentro do workspace.
+/** @param {string} specifier */
+const isWorkspaceSpecifier = (specifier) =>
+  specifier.startsWith('@hospital/') || specifier.startsWith('.') || specifier.startsWith('/')
+
+const unresolved = parsed.modules.flatMap((module) =>
+  (module.dependencies ?? [])
+    .filter((dependency) => dependency.couldNotResolve === true)
+    .filter((dependency) => isWorkspaceSpecifier(dependency.module))
+    .map((dependency) => ({ from: module.source, module: dependency.module })),
+)
+
 process.stdout.write(
   JSON.stringify({
     modules: parsed.modules.map((module) => module.source).sort(),
+    unresolved: unresolved.sort((left, right) =>
+      `${left.from}|${left.module}`.localeCompare(`${right.from}|${right.module}`),
+    ),
     violations: (parsed.summary.violations ?? [])
       .map((violation) => ({ rule: violation.rule.name, from: violation.from, to: violation.to }))
       .sort((left, right) =>

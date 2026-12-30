@@ -16,16 +16,15 @@
 // import simplesmente não existiria no resultado. `doNotFollow` mantém a
 // aresta e só não entra no pacote.
 //
-// O QUE AINDA NÃO ESTÁ AQUI, e a ausência é declarada: a regra que proíbe os
-// specs de compensação de importarem o adaptador de barramento em processo. Ela
-// é o guarda central da Fase 2 e não existe hoje porque não existe
-// `packages/saga` — nem o adaptador em processo, que também é da Fase 2. Uma
-// regra sobre um diretório vazio passa verde e dá a impressão de que a
-// proteção já está de pé.
-//
-// AS TRÊS REGRAS QUE A FASE 1 ACRESCENTOU estão no fim da lista, e todas as
-// três passaram a ter o que proibir neste commit: antes dele não havia
-// `apps/`, não havia `packages/messaging` e não havia `benchmark/`.
+// AS DUAS REGRAS DA FASE 2 estão no fim da lista e são DE ALCANÇABILIDADE
+// (`reachable: true`), não de import direto. A diferença é a coisa inteira:
+// uma regra de import direto é contornada por um barril no meio do caminho, e
+// um barril no meio do caminho é exatamente como um serviço passaria a
+// conhecer a sequência sem que nada ficasse vermelho. Por isso os dois alvos
+// saíram dos índices dos seus pacotes e entraram em SUBCAMINHOS declarados —
+// `@hospital/saga/orchestration` e `@hospital/messaging/in-process`. Com o
+// barril limpo, a regra de alcançabilidade é verdadeira sobre o código real e
+// continua sendo vermelha sobre a fixture.
 
 /** @type {import('dependency-cruiser').IConfiguration} */
 module.exports = {
@@ -94,6 +93,35 @@ module.exports = {
       severity: 'error',
       from: { path: '^apps/' },
       to: { path: '^benchmark/' },
+    },
+    {
+      name: 'only-the-orchestrator-knows-the-sequence',
+      comment:
+        'A SEQUENCIA DOS QUATRO PASSOS E DAS TRES COMPENSACOES mora em ' +
+        'packages/saga/orchestration/ e e o que distingue as duas variantes da §7.2. Um servico ' +
+        'que a alcancasse saberia a ordem inteira, e a coreografia passaria a ser a orquestracao ' +
+        'com outro nome: a comparacao "quem precisa conhecer quem" perderia o sentido. A regra e ' +
+        'de ALCANCABILIDADE porque o caminho real nao seria um import direto, e sim um barril ' +
+        'reexportando o mediador. O unico que pode e apps/orchestrator, cujo trabalho E conhecer ' +
+        'a ordem.',
+      severity: 'error',
+      from: { path: '^(apps|packages/saga/choreography)/', pathNot: '^apps/orchestrator/' },
+      to: { path: '^packages/saga/orchestration/', reachable: true },
+    },
+    {
+      name: 'compensation-specs-do-not-use-the-in-process-bus',
+      comment:
+        'A decisao D4 do plano: "NENHUM teste de compensacao, de idempotencia ou de ordenacao ' +
+        'pode usar o adaptador em processo". Coreografia sobre barramento em processo nao e o ' +
+        'padrao Broker — e chamada de funcao, sem reentrega, sem recusa e sem dead-letter —, e um ' +
+        'teste de compensacao que passasse por la provaria que uma funcao chama outra. A regra e ' +
+        'de alcancabilidade pelo mesmo motivo da anterior: o caminho seria um helper no meio.',
+      severity: 'error',
+      // Duas alternativas sem quantificador aninhado: o `dependency-cruiser`
+      // roda `safe-regex` sobre cada padrão e recusa `(.*/)?`, que é a forma
+      // que convidaria a um retrocesso exponencial.
+      from: { path: '^packages/saga/compensation/|^packages/saga/[^/]+/compensation/' },
+      to: { path: '^packages/messaging/in-process/', reachable: true },
     },
     {
       name: 'nothing-imports-the-fixtures',

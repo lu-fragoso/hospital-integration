@@ -29,10 +29,12 @@ const REPOSITORY_ROOT = process.cwd()
  * uma é um ato deliberado que tem de aparecer num diff de teste.
  */
 const DECLARED_RULES = [
+  'compensation-specs-do-not-use-the-in-process-bus',
   'contracts-are-the-floor',
   'domain-is-pure',
   'messaging-does-not-know-the-domain',
   'nothing-imports-the-fixtures',
+  'only-the-orchestrator-knows-the-sequence',
   'persistence-does-not-define-the-domain',
   'services-do-not-import-each-other',
   'services-do-not-import-the-benchmark',
@@ -48,10 +50,12 @@ const DECLARED_RULES = [
  * sumiu". São diagnósticos diferentes.
  */
 const EXPECTED: Readonly<Record<string, { modules: number; violations: number }>> = {
+  'compensation-specs-do-not-use-the-in-process-bus': { modules: 2, violations: 1 },
   'contracts-are-the-floor': { modules: 2, violations: 1 },
   'domain-is-pure': { modules: 2, violations: 1 },
   'messaging-does-not-know-the-domain': { modules: 2, violations: 1 },
   'nothing-imports-the-fixtures': { modules: 2, violations: 1 },
+  'only-the-orchestrator-knows-the-sequence': { modules: 2, violations: 1 },
   'persistence-does-not-define-the-domain': { modules: 2, violations: 1 },
   'services-do-not-import-each-other': { modules: 2, violations: 1 },
   'services-do-not-import-the-benchmark': { modules: 2, violations: 1 },
@@ -88,6 +92,22 @@ describe('the repository itself obeys its own rules', () => {
   it('cruised a real graph, not an empty one', () => {
     // Zero violações sobre zero módulos é o verde mais inútil que existe.
     expect(outcome.modules.length).toBeGreaterThan(40)
+  })
+
+  it('resolves every import it finds, because an unresolved edge is not in the graph', () => {
+    // O DEFEITO QUE ESTE TESTE EXISTE PARA IMPEDIR foi encontrado rodando uma
+    // mutação na Fase 2. O resolvedor do `dependency-cruiser` NÃO lê o campo
+    // `exports` do `package.json`; o import `@hospital/messaging/in-process`
+    // apontava para `src/in-process-broker.ts` por `exports` e ficava sem
+    // resolver. Sem aresta no grafo, a regra
+    // `compensation-specs-do-not-use-the-in-process-bus` passava verde SOBRE A
+    // VIOLAÇÃO — uma regra que não pode disparar, que é a pior coisa que este
+    // repositório sabe produzir.
+    //
+    // A correção foi estrutural (o alvo virou um diretório com índice, que o
+    // resolvedor acha por caminho) e este guarda impede a volta: qualquer
+    // import que não resolva fica vermelho aqui, nomeando os dois lados.
+    expect(outcome.unresolved).toEqual([])
   })
 
   it('keeps node_modules in the graph', () => {

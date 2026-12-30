@@ -17,8 +17,21 @@ export interface Violation {
   readonly to: string
 }
 
+export interface UnresolvedImport {
+  readonly from: string
+  readonly module: string
+}
+
 export interface CruiseOutcome {
   readonly modules: readonly string[]
+  /**
+   * Os imports que o resolvedor NÃO encontrou.
+   *
+   * Eles importam porque uma aresta que não resolve não existe no grafo, e uma
+   * regra sobre um alvo ausente nunca dispara. Ver o comentário em
+   * `scripts/depcruise-runner.mjs`.
+   */
+  readonly unresolved: readonly UnresolvedImport[]
   readonly violations: readonly Violation[]
 }
 
