@@ -1,7 +1,7 @@
 # Hospital Integration Platform
 
 > Integração entre sistemas hospitalares autônomos, cada fluxo usando o estilo de API que ele realmente pede.
-> **Status: Fase 3 — o terceiro serviço e os quatro estilos de API.** O EHR, a Farmácia, o **Laboratório** e o **mediador** rodam como **processos separados**, com bases logicamente separadas. A prescrição é uma **SAGA de quatro passos e três compensações**, e as compensações **executam de verdade, contra broker e banco reais**, nas duas variantes. O Laboratório fala **três transportes**: REST na 4030, **GraphQL na 4032** para a visão composta de um exame — nascendo com DataLoader por causa do N+1 que o repositório irmão mediu — e **WebSocket na 4033** para "resultado pronto". O **artefato do problema da §7.3** continua commitado três fases antes da solução, e agora atravessa **três** serviços. **O Gateway, a autenticação, o RBAC, o TLS e a auditoria de leitura ainda não existem**, e o **CQRS** continua planejado. Não há front-end. Ver [o que existe e o que não existe](#o-que-existe-neste-commit).
+> **Status: Fase 3 concluída — os quatro estilos de API e a segurança que dois repositórios adiaram para cá.** O EHR, a Farmácia, o **Laboratório** e o **mediador** rodam como **processos separados**, com bases logicamente separadas, e **nenhum deles publica porta ao host**: a única entrada é o **Gateway**, na 4000 (HTTPS) e na 4001 (gRPC). A prescrição é uma **SAGA de quatro passos e três compensações**, e as compensações **executam de verdade, contra broker e banco reais**, nas duas variantes. O Laboratório fala **três transportes**: REST na 4030, **GraphQL na 4032** e **WebSocket na 4033**. O Gateway valida **RS256 contra JWKS** com todos os casos negativos, decide **RBAC no nível do recurso** por uma matriz enumerada de 72 casas, escreve **auditoria de leitura síncrona e fail-closed**, termina **TLS** na borda e fala TLS com os serviços, e tem **circuit breaker por contagem com relógio injetado**. Uma **matriz de conformidade** roda a mesma autorização contra os quatro transportes e falha se eles divergirem. O **CQRS** continua planejado e não há front-end. Ver [o que existe e o que não existe](#o-que-existe-neste-commit).
 > **Dados sintéticos.** Nenhum dado real de paciente é usado, armazenado ou processado neste projeto.
 
 ## O que este repositório mostra hoje
@@ -10,7 +10,7 @@ A espinha narrativa começa por um **problema**, não por uma solução. O probl
 é o preço da autonomia de dados, e ele é executável.
 
 ```bash
-docker compose up -d --wait   # Postgres, RabbitMQ, EHR, Farmácia, Laboratório e o mediador
+docker compose up -d --wait   # a plataforma inteira, o Gateway e o Keycloak incluídos
 yarn db:migrate               # uma conexão por migration, como o role que ela declara
 yarn evidence:denied-join     # o problema
 yarn benchmark:patient-history # o problema, medido e versionado
@@ -61,7 +61,7 @@ O CQRS, que é a solução, chega na Fase 4. Até lá o problema fica publicado
 
 ### E a SAGA, nas duas variantes
 
-`yarn demo:saga`, contra os seis containers de pé. **Saída real**, colada de
+`yarn demo:saga`, contra a plataforma de pé. **Saída real**, colada de
 uma execução:
 
 ```
@@ -142,7 +142,7 @@ precisam ser derrubados de fora.
 
 ### E a mesma prescrição, passo a passo, pela coreografia
 
-`yarn demo:prescription`, contra os seis containers de pé. É a MESMA saga
+`yarn demo:prescription`, contra a plataforma de pé. É a MESMA saga
 coreografada da seção acima, narrada passo a passo — quem publica o quê, quem
 consome o quê, e por que a resposta HTTP não espera a Farmácia. Saída real:
 
@@ -312,6 +312,118 @@ desligados.
 > réplica não alcançaria um cliente conectado a outra. O gatilho para pôr o
 > broker no meio é a segunda réplica, e escala está fora de escopo pela §7.10.
 
+### O Gateway, e a segurança que dois repositórios adiaram para cá
+
+A §8 do spec adiou autenticação do `api-styles-lab` **e** do
+`micro-frontends-4-ways` para este repositório. Então aqui ela não pode ser
+decorativa — e "não decorativa" tem significado preciso: **cada forma conhecida
+de contornar um verificador de JWT tem um teste que a constrói e assere a
+recusa pelo CÓDIGO dela**, e a autorização é uma matriz enumerada, não uma
+coleção de casos que alguém lembrou.
+
+`yarn demo:gateway`, contra o compose **padrão** — sem a sobreposição `dev`,
+porque é exatamente isso que ele mostra. **Saída real, colada de uma execução:**
+
+```
+1. A REAL TOKEN, from the Keycloak in the compose, by the password grant.
+  iss  http://localhost:4080/realms/hospital
+  aud  "hospital-gateway"
+  sub  b3247c1d-6629-4e5d-8e03-1b8f6fcd1e09
+  roles ["physician"]
+  practitioner_id     CRM/MG 100001
+  patients_under_care ["PAT-0001"]
+
+2. THE SAME RESOURCE, THROUGH THREE TRANSPORTS, with the same token.
+  REST      200  {"exams":[{"examId":"EXM-00001","patientId":"PAT-0001",...
+  GraphQL   200  {"data":{"exams":[{"id":"EXM-00001","status":"resulted",...
+  WebSocket subscribed to PAT-0001
+
+3. THE SAME REQUEST, by a physician who is responsible for somebody else.
+  REST      403  {"error":{"name":"Forbidden","policy":"deny:exam.read","message":"forbidden"}}
+  GraphQL   403  {"error":{"name":"Forbidden","policy":"deny:exam.read","message":"forbidden"}}
+
+4. THE AUDIT ROWS these requests left, read from Postgres as gateway_app.
+  allow rest      exam/PAT-0001  by b3247c1d-…  policy=physician.exam.read
+  allow graphql   exam/PAT-0001  by b3247c1d-…  policy=physician.exam.read
+  allow websocket exam/PAT-0001  by b3247c1d-…  policy=physician.exam.read
+  deny  rest      exam/PAT-0001  by 5428860b-…  policy=deny:exam.read
+  deny  graphql   exam/PAT-0001  by 5428860b-…  policy=deny:exam.read
+  and the gateway cannot rewrite it: SQLSTATE 42501
+
+5. THE FOURTH TRANSPORT: a pharmacy command over gRPC, through the gateway.
+  pharmacist   OK      {"reservation_id":"RSV-00001","already_applied":false}
+  physician    PERMISSION_DENIED  forbidden
+
+6. AND THE SERVICES BEHIND IT PUBLISH NO PORT AT ALL.
+  port 4010 did not connect
+  port 4030 did not connect
+  port 4040 did not connect
+```
+
+Cinco coisas nessa saída não são enfeite:
+
+**O passo 3 é a negação que todo mundo esquece.** O segundo token é de um
+médico **de verdade**, com papel de verdade, assinado pelo mesmo Keycloak — e o
+paciente não é dele. É isso que separa "RBAC na rota" de "RBAC no recurso": a
+rota é a mesma, o papel é o mesmo, e a resposta muda porque a **instância** é
+outra. A matriz enumera as **72 casas** (3 papéis × 4 recursos × 2 ações × 3
+relações) contra uma tabela literal escrita à mão.
+
+**O passo 2 e o passo 3 falam de três transportes, e eles concordam.** Isso não
+é coincidência nem cuidado: `e2e/cross-transport-conformance.spec.ts` roda a
+mesma matriz contra REST, GraphQL, WebSocket e gRPC e **falha se as decisões
+divergirem**. É a quarta falha deste projeto — superfície divergindo entre
+transportes — impedida por não haver uma segunda regra para divergir.
+
+**O passo 4 é a auditoria de LEITURA**, que é a que a §7.5 pede e a que quase
+ninguém escreve: trilha de escrita sai de graça de qualquer `INSERT` com
+`recorded_at`; a de leitura exige um lugar por onde as leituras passem. As três
+linhas de `allow` diferem **apenas na coluna `transport`** — a conformidade
+auditável depois do fato, e não só no teste. E ela é **síncrona e
+fail-closed**: uma leitura que não pode ser registrada é recusada com `503`, e
+o serviço nem sequer é chamado.
+
+**O `42501` no fim do passo 4 é o banco recusando**, não o código. A trilha é
+append-only por `REVOKE UPDATE, DELETE`, e quem escreve nela não é quem a
+possui.
+
+**O passo 6 é a prova da entrada única.** Não há flag para desligar: as portas
+dos quatro serviços simplesmente não estão mapeadas no perfil padrão.
+
+E o que o passo 1 esconde: **o token veio de um Keycloak de verdade, e a suíte
+não usa Keycloak nenhum.** A §7.5 tira o Keycloak do caminho de teste por
+decisão; a suíte usa um emissor local com par de chaves fixo. A divisão só é
+honesta porque o código do gateway é **idêntico** nos dois casos — muda a URL
+do JWKS, e mais nada — e só não é um buraco porque há **três** provas de que as
+raízes de confiança são diferentes. A terceira roda contra o container:
+
+```
+$ yarn evidence:trust-roots
+1. THE REALM PUBLISHES 2 key(s), and none of them is the fixture.
+     kid=zI4hs2sUhMq0ybwupoWd-4npULtaNWLBjfjlHxUG_Lk alg=RS256 n=rtGUNDiSJfzI4qUZ0A6X3g6h...
+     fixture kid=local-issuer-a n=rcfc90CRTRCOOa-sdvKyHxMS...
+     -> no overlap, by key material and by kid.
+2. A TOKEN SIGNED BY THE SUITE FIXTURE, verified against the REAL realm key set:
+     REFUSED  reason=unknown_key
+3. CONTROL: a token issued BY the realm, verified against the SAME key set:
+     ACCEPTED kid=zI4hs2sUhMq0ybwupoWd-4npULtaNWLBjfjlHxUG_Lk
+4. AND THE MIRROR: a token issued by the realm, verified against the SUITE key set:
+     REFUSED  reason=unknown_key
+```
+
+O detalhe do passo 3 dessa saída é o que faz os outros significarem alguma
+coisa: **sem o controle, "recusou" poderia significar "este verificador recusa
+tudo".**
+
+<!-- traceability:security.policy-decision-point --> **Uma função de política, quatro pontos de aplicação, por convenção de arquitetura e não por achado experimental:** `packages/security` é um pacote e não um middleware do gateway, porque a quarta falha deste projeto foi superfície divergindo entre transportes — e a forma de não cometê-la é não haver uma segunda regra para divergir. A matriz de conformidade **prova** a propriedade; ela não a estima.
+
+<!-- traceability:security.issuer-split --> **Keycloak no compose, emissor local na suíte: também convenção, e com a consequência declarada.** O Keycloak é pesado e a §7.5 o tirou do caminho de teste; a divisão só é honesta porque o código do gateway é idêntico nos dois casos — muda a URL do JWKS — e só não é um buraco por causa das três provas de que as raízes diferem. Se o Keycloak um dia não couber no compose, a linha vira "modelado", com a consequência escrita, nunca em silêncio.
+
+O que é construído e o que é demonstração está separado por extenso no
+[passo 9](docs/arquitetura/09-seguranca.md), e os limites — sem mTLS, sem
+vault, sem política de rede, **e não conforme à LGPD** — estão em
+[decisões adiadas](#decisões-adiadas-e-o-que-isso-custa-agora).
+
 ## O problema
 
 Um hospital opera sistemas autônomos, cada um responsável por um aspecto do cuidado ao paciente:
@@ -386,8 +498,8 @@ na linha dele — há um guarda que a recusa, em `docs/traceability.json`, campo
 | **Inbox com deduplicação** — mensagem de broker e comando gRPC, um mecanismo só | **Construído** |
 | Caminho feliz ponta a ponta, com os serviços em **processos separados** | **Construído** |
 | **`benchmark/patient-history/`** — o custo da autonomia de dados, medido e versionado | **Construído** |
-| Documento de arquitetura, passos 1 a 4, 5 e 7 | **Construído** |
-| `docker compose up --build` com seis containers | **Construído** |
+| Documento de arquitetura, passos 1 a 7, 9 e 10 | **Construído** |
+| `docker compose up --build` com a plataforma inteira: oito serviços de pé, mais o `tls` que termina | **Construído** |
 | **Os quatro passos e as três compensações como unidades nomeadas**, reusadas pelas duas variantes | **Construído** |
 | **Orquestração** — mediador em processo próprio, com log de saga persistido no schema `saga` | **Construído** |
 | **Coreografia** — cada serviço reage a eventos; **nenhum componente conhece a sequência**, imposto por regra de dependência | **Construído** |
@@ -403,9 +515,19 @@ na linha dele — há um guarda que a recusa, em `docs/traceability.json`, campo
 | **DataLoader por requisição**, com o N+1 provado ligando e desligando o lote sobre a mesma consulta | **Construído** |
 | **WebSocket na 4033** — "resultado pronto", empurrado a quem assinou, esperado por evento nos testes | **Construído** |
 | **A terceira coluna do `benchmark/patient-history/`** — o fan-out atravessando três serviços | **Construído** |
+| **Gateway** — a única entrada, HTTPS na 4000 e gRPC na 4001, com os quatro processos atrás | **Construído** |
+| **Validação RS256 contra JWKS**, com os dez casos negativos construídos e asseridos pelo código da recusa | **Construído** |
+| **RBAC no nível do recurso** — 72 casas enumeradas contra tabela literal, com a relação como terceira dimensão | **Construído** |
+| **Cobertura de política por construção** — 16 superfícies, e uma sem política é build vermelho | **Construído** |
+| **Matriz de conformidade entre os quatro transportes** — divergência é falha | **Construído** |
+| **Auditoria de leitura síncrona e fail-closed**, append-only imposta pelo banco | **Construído** |
+| **TLS na borda e para os serviços**, com CA interna gerada na subida e nunca versionada | **Construído** |
+| **Circuit breaker por contagem**, com relógio injetado e o curto-circuito asserido | **Construído** |
+| **Keycloak no compose** com realm de fixture, e emissor local na suíte — com a prova de que as raízes diferem | **Construído** |
+| **ADR-003** (lógico × físico) e **ADR-004** (Yarn 4 + `node-modules`) | **Construído** |
 | **CQRS e modelo de leitura** | **Planejado — Fase 4** |
-| Gateway, e a 4031 (gRPC do Laboratório) | Ainda não implementado |
-| Autenticação, RBAC, TLS, auditoria de leitura | Ainda não implementado |
+| A 4031 (gRPC do Laboratório) | Ainda não implementado |
+| mTLS, vault, política de rede, federação de identidade | Ainda não implementado |
 | Micro frontends | Ainda não implementado |
 | Medição de latência própria | Ainda não implementado |
 
@@ -457,8 +579,8 @@ dizem **Construído** não são promessa disfarçada de progresso.
 | **Outbox transacional / Inbox** | Entre o EHR e a Farmácia | Não existir estado sem o seu evento, nem efeito duas vezes | **Construído na Fase 1** |
 | **SAGA** | Prescrição → estoque → dispensação | Consistência eventual sem transação distribuída; compensação quando o estoque falha | **Construído nas duas variantes — a compensação executa e está sob teste** |
 | **Dead-letter queue** | A compensação que falha | Falhar alto em vez de em silêncio, quando o sistema não se resolve sozinho | **Construído na Fase 2** |
-| **API Gateway** | Entrada única | Autenticação antes de rotear para os serviços | Planejado — Fase 3 |
-| **Circuit Breaker** | Chamadas entre serviços | Impedir que um sistema lento derrube a cadeia | Planejado — Fase 3 |
+| **API Gateway** | Entrada única | Autenticação, autorização e auditoria antes de rotear | **Construído na Fase 3 — os quatro transportes, e nenhum serviço publica porta** |
+| **Circuit Breaker** | Gateway → serviços | Impedir que um sistema lento derrube a cadeia | **Construído na Fase 3 — por contagem, com relógio injetado, e o curto-circuito é asserido** |
 | **CQRS** | Consultas sobre o histórico do paciente | Separar leitura pesada da escrita transacional | **Planejado — Fase 4** |
 
 As duas variantes de SAGA — **coreografia** e **orquestração** — estão implementadas, sobre os MESMOS sete passos: a única diferença entre elas é quem decide a ordem. Há uma eficiência deliberada nisso: coreografia é o padrão **Broker** e orquestração é o padrão **Mediator**, do Capítulo 6 do livro da disciplina. Uma implementação demonstra dois conteúdos da ementa.
@@ -521,10 +643,13 @@ afirmados:
    ficar vermelho está em `scripts/fixtures/dependency-versions/`.
 
 ```
+apps/gateway/           → a ÚNICA entrada: token, RBAC por recurso, auditoria, TLS, circuit breaker
 apps/ehr/               → prontuário: REST, prescrição em forma DDD, reações da coreografia
 apps/pharmacy/          → farmácia: estoque, reserva, dispensação, compensações, servidor gRPC
+apps/laboratory/        → laboratório: exames e laudos, REST, GraphQL e WebSocket
 apps/orchestrator/      → o MEDIADOR: o único processo que conhece a sequência dos passos
 packages/contracts/     → .proto de prescrição e compensação, e os eventos das duas variantes
+packages/security/      → a ÚNICA fonte de decisão: JWT, política RBAC, trilha de auditoria, TLS
 packages/domain/        → agregado Prescription, portado do clean-vs-ddd
 packages/messaging/     → outbox, inbox, sessão de broker, dead-letter, relógio injetado
 packages/persistence/   → migrations, roles, runner que aplica como cada role
@@ -536,9 +661,13 @@ docs/arquitetura/       → o documento em 13 passos, um arquivo por passo
 frontend/               → ainda não existe
 ```
 
-**As regras de dependência são configuração, não acordo.** Nove regras em
+**As regras de dependência são configuração, não acordo.** Dez regras em
 `.dependency-cruiser.js`, cada uma com uma fixture negativa sobre a qual ela
-**tem** de disparar. **Duas nasceram na Fase 2 e são as mais importantes do
+**tem** de disparar. **A décima nasceu na Fase 3** e é de segurança:
+`nothing-outside-tests-uses-the-test-issuer` impede que código de produção
+alcance o par de chaves do emissor local — é o que o plano manda o CI fazer, e
+o modo de falha que ela pega é as duas raízes de confiança virarem uma sem que
+nada fique vermelho. **Duas nasceram na Fase 2 e são as mais importantes do
 repositório**, porque elas impõem a diferença entre as duas variantes:
 
 - **`only-the-orchestrator-knows-the-sequence`** — nenhum serviço, e nenhum
@@ -582,37 +711,64 @@ aparecer no diff.
 
 ```bash
 yarn install --immutable
-docker compose up -d --build --wait   # seis containers, as imagens por digest
+docker compose up -d --build --wait   # nove serviços: oito de pé e o `tls`, que termina
 yarn db:migrate                       # idempotente; roda de novo sem reaplicar nada
 yarn test                             # inclui os testes contra o banco e o broker de verdade
 yarn build                            # tsc --noEmit sobre todos os workspaces
-yarn lint:deps                        # as nove regras de dependência, com as fixtures
+yarn lint:deps                        # as dez regras de dependência, com as fixtures
 yarn evidence:denied-join             # a evidência do problema, impressa
+yarn evidence:trust-roots             # as duas raízes de confiança, contra o Keycloak de verdade
+yarn demo:gateway                     # o fluxo autenticado ponta a ponta, com token real
 yarn benchmark:patient-history        # a evidência do problema, medida e versionada
 ```
 
+> **O `tls` é um container que TERMINA, e isso é esperado.** Ele roda uma vez,
+> escreve uma CA interna e cinco certificados em `./.tls`, e sai. Os outros o
+> esperam com `service_completed_successfully`. `./.tls` está no `.gitignore`:
+> certificado carrega data de validade dentro e quebraria o repositório sozinho
+> em algum mês.
+
 **As portas dos serviços não são publicadas ao host no perfil padrão**, e isso é
 parte da demonstração: "o gateway é a única entrada" (§7.5) vira um comando que
-falha.
+falha, com a outra metade ao lado — a 4000, que **responde**.
 
 ```
 $ docker compose ps --format "table {{.Service}}	{{.Status}}	{{.Ports}}"
 SERVICE        STATUS                    PORTS
-ehr            Up 6 seconds (healthy)
-laboratory     Up 6 seconds (healthy)
-orchestrator   Up 5 seconds (healthy)
-pharmacy       Up 6 seconds (healthy)
-postgres       Up 36 seconds (healthy)   0.0.0.0:45432->5432/tcp
-rabbitmq       Up 35 seconds (healthy)   0.0.0.0:45672->5672/tcp
+ehr            Up 4 minutes (healthy)
+gateway        Up 6 seconds (healthy)    0.0.0.0:4000-4001->4000-4001/tcp
+keycloak       Up 26 seconds (healthy)   0.0.0.0:4080->8080/tcp
+laboratory     Up 4 minutes (healthy)
+orchestrator   Up 4 minutes (healthy)
+pharmacy       Up 4 minutes (healthy)
+postgres       Up 4 minutes (healthy)    0.0.0.0:45432->5432/tcp
+rabbitmq       Up 4 minutes (healthy)    0.0.0.0:45672->5672/tcp
 
-$ curl -s --max-time 5 http://localhost:4010/health
-curl exit=7                       # Failed to connect to host
-$ curl -s --max-time 5 http://localhost:4032/graphql
-curl exit=7                       # nem o GraphQL do Laboratório
+$ for port in 4010 4020 4021 4030 4032 4033 4040; do curl -s --max-time 4 "http://localhost:$port/health"; done
+port 4010 did not connect (curl exit=7)
+port 4020 did not connect (curl exit=7)
+port 4021 did not connect (curl exit=7)
+port 4030 did not connect (curl exit=7)
+port 4032 did not connect (curl exit=7)
+port 4033 did not connect (curl exit=7)
+port 4040 did not connect (curl exit=7)
 
-$ docker compose exec -T ehr node -e "fetch('http://ehr:4010/health').then(r=>r.text()).then(console.log)"
-{"service":"ehr","status":"up"}   # de DENTRO da rede, ele responde
+$ curl -s --max-time 10 --cacert ./.tls/internal-ca.crt https://localhost:4000/health
+{"service":"gateway","status":"up"}
+
+$ curl -s --max-time 10 https://localhost:4000/health          # sem a CA interna
+curl: (60) SEC_E_UNTRUSTED_ROOT — A cadeia de certificação foi emitida por uma
+autoridade que não é de confiança.
 ```
+
+**Sem a segunda metade, "os serviços não publicam porta" passaria verde numa
+plataforma que não subiu** — e é por isso que o CI confere as duas.
+
+> **No Windows, acrescente `--ssl-no-revoke`.** O `curl` que vem com o Windows
+> usa o schannel, que tenta conferir revogação e não consegue para uma CA
+> privada — ele falha com `schannel: the revocation status is unknown` mesmo
+> com o `--cacert` certo. É particularidade do cliente, não do servidor: no CI
+> (Ubuntu, curl sobre OpenSSL) o comando acima roda como está.
 
 Para alcançá-los do host — `yarn demo:saga` precisa disso — há a sobreposição
 de desenvolvimento, que muda **duas** coisas: ela publica as portas e **liga o
@@ -624,6 +780,41 @@ yarn demo:saga            # as duas variantes, e a compensação
 yarn demo:prescription    # a mesma saga coreografada, narrada passo a passo
 yarn demo:laboratory      # a visão composta em GraphQL e o empurrão no WebSocket
 ```
+
+**`yarn demo:gateway` é o contrário: ele roda contra o perfil PADRÃO**, porque o
+que ele mostra é que os serviços não respondem e a 4000 responde. Rodá-lo com a
+sobreposição de pé faz a prova do passo 6 dele deixar de ser feita, e ele diz
+isso na saída em vez de passar verde.
+
+### O fluxo OIDC, à mão
+
+O Keycloak sobe na **4080** com o realm `hospital` importado de
+`env/keycloak/hospital-realm.json`. Console de administração em
+`http://localhost:4080` (`admin`/`admin`), e quatro usuários de fixture — a
+senha é igual ao nome de usuário, de propósito, porque uma senha "forte" aqui
+sugeriria que ela protege alguma coisa:
+
+| Usuário | Papel | Reivindicações |
+|---|---|---|
+| `dr.alves` | `physician` | `practitioner_id=CRM/MG 100001`, `patients_under_care=["PAT-0001"]` |
+| `dr.bueno` | `physician` | `practitioner_id=CRM/MG 100002`, `patients_under_care=["PAT-0002"]` |
+| `farm.costa` | `pharmacist` | `practitioner_id=CRF/MG 200001` |
+| `pac.duarte` | `patient` | `patient_id=PAT-0001` |
+
+```bash
+TOKEN=$(curl -s -X POST http://localhost:4080/realms/hospital/protocol/openid-connect/token   -d grant_type=password -d client_id=hospital-gateway   -d username=dr.alves -d password=dr.alves | sed -E 's/.*"access_token":"([^"]+)".*//')
+
+curl -s --cacert ./.tls/internal-ca.crt -H "Authorization: Bearer $TOKEN"   https://localhost:4000/patients/PAT-0001/exams
+
+curl -s --cacert ./.tls/internal-ca.crt -H "Authorization: Bearer $TOKEN"   https://localhost:4000/patients/PAT-0002/exams     # 403: não é paciente dele
+```
+
+**A `KC_HOSTNAME` fixa o `iss`.** Sem ela, o emissor escrito no token seria o
+endereço pelo qual o token foi pedido — `localhost:4080` para quem pede do host
+e `keycloak:8080` para quem pede de dentro da rede —, e o gateway recusaria
+metade dos tokens do próprio realm. Com ela, o `iss` é sempre o do host, e o
+gateway busca o JWKS pelo **nome de serviço**, que é outro endereço e **não
+precisa coincidir**: um diz quem emitiu, o outro diz onde a chave mora.
 
 Ela é uma sobreposição e não um perfil porque um perfil do Compose seleciona
 **serviço**, não mapeamento de porta: fazer com perfil exigiria declarar `ehr`
@@ -678,7 +869,7 @@ pequeno e fechado. Cada marco abaixo é **entregável sozinho**.
 |---|---|---|
 | **1 · Fundação** | Monorepo, persistência com roles imposta, contratos do núcleo, documento passos 1–4, CI | **Entregue — tag `m1`** |
 | **2 · Núcleo transacional · MVP** | EHR + Farmácia + SAGA nas duas variantes, a matriz de compensação, a DLQ e a medição de depurabilidade | **Entregue — tag `m2`** |
-| **3 · Integração** | Laboratório + os 4 estilos aplicados + Gateway com autenticação | **Em andamento — o Laboratório e os transportes dele estão entregues; Gateway e segurança, não** |
+| **3 · Integração** | Laboratório + os 4 estilos aplicados + Gateway com autenticação | **Entregue — tag `m3`** |
 | **4 · Leitura e apresentação** | CQRS + micro frontends + trilha de auditoria de leitura | Não iniciado |
 | **5 · Documento completo** | Passos 11–13 e fechamento | Não iniciado |
 
@@ -705,10 +896,12 @@ pequeno e fechado. Cada marco abaixo é **entregável sozinho**.
 - [x] **M3** — GraphQL na 4032 para a visão composta, nascendo com DataLoader por requisição
 - [x] **M3** — WebSocket na 4033 para "resultado pronto", esperado por evento e nunca por `sleep`
 - [x] **M3** — A terceira coluna do `benchmark/patient-history/`, com o fan-out atravessando três serviços
-- [ ] **M3** — Gateway com OAuth 2.0 / JWT, RBAC por recurso, TLS, auditoria de leitura e circuit breaker
-- [ ] **M3** — Matriz de conformidade entre REST, gRPC, GraphQL e WebSocket
-- [ ] **M3** — ADR-003 (lógico × físico) e ADR-004 (Yarn 4 + `node-modules`)
-- [ ] **M4** — CQRS, RBAC por recurso, trilha de auditoria de leitura, micro frontends
+- [x] **M3** — Gateway com OAuth 2.0 / JWT, RBAC por recurso, TLS, auditoria de leitura e circuit breaker
+- [x] **M3** — Matriz de conformidade entre REST, gRPC, GraphQL e WebSocket, com divergência como falha
+- [x] **M3** — Keycloak no compose, emissor local na suíte, e a prova de que as duas raízes diferem
+- [x] **M3** — ADR-003 (lógico × físico) e ADR-004 (Yarn 4 + `node-modules`)
+- [x] **M3** — Documento de arquitetura, passos 6, 9 e 10
+- [ ] **M4** — CQRS e modelo de leitura, micro frontends
 - [ ] **M5** — Documento de arquitetura passos 11 a 13
 
 ## Decisões adiadas, e o que isso custa agora
@@ -719,14 +912,18 @@ antes da fase que o resolveria.
 
 | Item | Estado hoje |
 |---|---|
-| **Autenticação e autorização** | **Em aberto.** Foi adiada do `api-styles-lab` **e** do `micro-frontends-4-ways` para cá, e aqui ela é da Fase 3 — a metade dela que ainda não foi feita. O Laboratório e os quatro estilos de API já existem; o Gateway, a validação de token, o RBAC por recurso, o TLS e a auditoria de leitura, não. Enquanto essa metade não existir, **autenticação não existe em lugar nenhum do portfólio**, e as portas internas continuam abertas a quem alcançar a rede do compose |
+| **Autenticação e autorização** | **Endereçada na Fase 3.** Era a dívida que o `api-styles-lab` **e** o `micro-frontends-4-ways` adiaram para cá, e ela foi paga: validação RS256 contra JWKS com os dez casos negativos construídos, RBAC no nível do **recurso** com 72 casas enumeradas, cobertura de política sobre as 16 superfícies registradas, matriz de conformidade entre os quatro transportes, auditoria de leitura síncrona e fail-closed, TLS na borda e para os serviços, e circuit breaker por contagem. **O que continua em aberto está nas três linhas abaixo**, nomeado, em vez de escondido atrás da palavra "autenticação" |
+| **mTLS, e duas raízes de certificação** | **Em aberto.** O servidor apresenta certificado, o cliente não: o gateway é autenticado pelos serviços pela REDE — eles não publicam porta — e não por certificado de cliente. E a mesma CA interna assina a borda e os serviços; em produção seriam duas raízes. Modelado no [passo 9](docs/arquitetura/09-seguranca.md), com o gatilho: a primeira ponta exposta fora da rede do compose |
+| **Gestão de segredo, e identidade federada** | **Em aberto, e declarado.** Segredos vivem em variável de ambiente do compose, versionada. O realm do Keycloak é fixture: sem federação, sem política de senha, sem MFA, sem rotação operacional de chave — só validação ciente de `kid`, que é o mecanismo, não a operação |
+| **Política de rede entre serviços** | **Em aberto.** "O gateway é a única entrada" é propriedade de **publicação de porta**, não de firewall: qualquer processo dentro da rede do compose alcança qualquer serviço. Fechar isso é política de rede, e ela não existe aqui |
 | **Estado compartilhado entre micro frontends** | **Em aberto.** É o item que a §5.7 do lab irmão adiou para cá; chega na Fase 5 |
 | Latência medida neste repositório | <!-- traceability:measurement.latency --> Em aberto, e **ainda não medido**: é o único caminho para a palavra "latência" entrar numa justificativa daqui, e o artefato que a sustentaria seria `benchmark/latency/results.json`, amostrado e declaradamente fora do guarda de `git diff` |
 | **DLQ para mensagem envenenada** | **Construída na Fase 2.** As filas dos dois serviços são declaradas com `x-dead-letter-exchange`, e uma compensação que esgota as tentativas pinadas é recusada sem requeue — o BROKER a roteia para a DLQ. O que continua em aberto é o outro lado: **nada consome a DLQ**, e tirar uma mensagem de lá é trabalho humano |
 | **Agendador que aciona o relay** | Em aberto. O `pump` é chamado, nunca agendado. Em produção viria de um agendador ou de um consumidor permanente; aqui não há daemon, e um temporizador no container faria a saída colada acima depender de relógio |
 | Separação física dos bancos | Modelada no passo 6, com gatilho nomeado. Construída: não |
 | Serviço de Agendamento | Extensão futura. Nada neste repositório depende dele |
-| mTLS com certificado por serviço | Modelado no passo 9 |
+| Relação "sob responsabilidade" como consulta | **Em aberto.** Hoje ela é uma reivindicação do token (`patients_under_care`), porque `gateway_app` não enxerga o schema `ehr` — e isso não escala, e revogar uma responsabilidade exige esperar o token expirar. O gatilho é o modelo de leitura da Fase 4, que vive num schema que não é de serviço nenhum |
+| Posse de recurso sem custo de rede | **Em aberto, e é o preço do ADR-003.** Para decidir `GET /exams/:id` o gateway pergunta ao serviço dono por uma rota interna, porque não pode consultar o banco dele. Uma chamada a mais por recurso identificado. Mesmo gatilho da linha acima |
 | LGPD além da trilha de auditoria | **Fora, e declarado.** Ver abaixo |
 
 **Sobre LGPD, com estas palavras:** a trilha de auditoria de acesso é **um dos
@@ -740,7 +937,16 @@ Não é um EHR de verdade. Sem Kubernetes — `docker compose` basta, e k8s seri
 
 ## Stack
 
-TypeScript 7 · PostgreSQL 17.12 · RabbitMQ 4.4.2 · Kysely · gRPC (`@grpc/grpc-js`) · `amqplib` · GraphQL (`@apollo/server` 5 + `graphql` 16, esquema-primeiro, com `dataloader`) · WebSocket (`ws`) · Yarn 4 Workspaces · Vitest · Docker Compose — e, a partir das próximas fases, Keycloak · React · Vue.
+TypeScript 7 · PostgreSQL 17.12 · RabbitMQ 4.4.2 · **Keycloak 26.4** · Kysely · gRPC (`@grpc/grpc-js`) · `amqplib` · GraphQL (`@apollo/server` 5 + `graphql` 16, esquema-primeiro, com `dataloader`) · WebSocket (`ws`) · Yarn 4 Workspaces · Vitest · Docker Compose — e, a partir da Fase 5, React · Vue.
+
+**A validação de token não usa biblioteca de JWT.** Ela é `node:crypto` em
+`packages/security/src/jwt.ts`, e a escolha é deliberada: as duas formas
+clássicas de contornar um verificador — `alg: none` e HS256 com a chave pública
+como segredo — são **o verificador obedecendo ao cabeçalho do token**, e
+escrever as trinta linhas que recusam isso por construção é mais honesto, num
+repositório que demonstra arquitetura, do que confiar numa opção de
+configuração de terceiro. O custo está declarado: rotação por `kid` e cache de
+JWKS também são escritos aqui, e os dois têm teste.
 
 **Sobre o NestJS, e esta é uma correção em relação ao que este README dizia
 antes.** Ele estava listado na stack desde antes do primeiro commit de código e
@@ -749,9 +955,20 @@ extenso no [passo 5](docs/arquitetura/05-visualizacao-logica.md): são onze rota
 somadas entre os três serviços, o repositório roda TypeScript 7 sem passo de
 build (e a regra do projeto é resolver sem o pacote, nunca rebaixar o
 TypeScript), e o benchmark da §7.3 conta bytes de resposta. O custo — roteamento
-e tratamento de erro escritos à mão — está declarado, e a revisão natural é o
-**Gateway**, que ainda não existe: é lá que autenticação, RBAC, auditoria e
-circuit breaker dão conteúdo ao argumento do framework.
+e tratamento de erro escritos à mão — está declarado, e a revisão natural era o
+**Gateway**: é lá que autenticação, RBAC, auditoria e circuit breaker dão
+conteúdo ao argumento do framework.
+
+**A revisão aconteceu na Fase 3, e a resposta continua sendo não.** O argumento
+passou a ter conteúdo — o gateway tem DI de verdade a fazer, quatro frontes e
+tratamento de erro em quatro vocabulários. O que decidiu foi a mesma regra de
+sempre: os pacotes do NestJS declaram `typescript ^5.x`/`^6.x`, este
+repositório roda TS 7 **sem passo de build**, e a regra herdada do
+`api-styles-lab` é *resolver sem o pacote, nunca rebaixar o TypeScript*.
+Trazê-lo exigiria ou rebaixar o compilador ou aceitar um par de versões
+divergente na borda de segurança — as duas piores do que escrever o roteador.
+A decisão está no [passo 5](docs/arquitetura/05-visualizacao-logica.md) e no
+topo de `apps/gateway/src/service.ts`.
 
 **O Laboratório manteve a mesma borda, e isso tem uma consequência que vale
 registrar.** O plano desta fase traz uma lição do lab irmão: num contêiner
@@ -762,3 +979,10 @@ aqui**, porque não há contêiner de DI: toda dependência é construída e pas
 mão na raiz de composição do serviço. Isso está comentado em
 `apps/laboratory/src/websocket-server.ts` junto com o gatilho para ela voltar a
 valer — o dia em que o Gateway nascer sobre NestJS e expuser WebSocket.
+
+**O gatilho foi alcançado pela metade na Fase 3, e por isso a exceção continua
+não se aplicando.** O Gateway nasceu **e** expõe WebSocket — mas não sobre
+NestJS, pelo motivo do parágrafo anterior. Continua não havendo contêiner de
+DI, continua não havendo fábrica de provider, e a dependência do fronte de
+notificação chega por parâmetro: se não chegasse, o TypeScript recusaria a
+chamada. O gatilho fica registrado onde estava, agora com a metade dele riscada.

@@ -18,6 +18,7 @@
 // de um jeito na orquestração e de outro na coreografia — e a comparação da
 // §7.2 passaria a medir a diferença entre dois tratamentos de erro.
 import * as grpc from '@grpc/grpc-js'
+import { jsonCall } from '@hospital/messaging'
 import { StepRefused, type EhrPort, type PharmacyPort, type StepName } from '@hospital/saga'
 import { createPharmacyClient, PharmacyCommandFailed } from './pharmacy-client.ts'
 
@@ -46,8 +47,11 @@ function translateGrpc(step: StepName, error: unknown): never {
   throw error
 }
 
-export function remotePharmacyPort(address: string): PharmacyPort & { close(): void } {
-  const client = createPharmacyClient(address)
+export function remotePharmacyPort(
+  address: string,
+  certificateAuthority: string | null = null,
+): PharmacyPort & { close(): void } {
+  const client = createPharmacyClient(address, certificateAuthority)
   return {
     reserveStock: async (command) => {
       try {
@@ -97,14 +101,27 @@ interface JsonOutcome {
   readonly body: unknown
 }
 
-async function post(baseUrl: string, path: string, body: unknown): Promise<JsonOutcome> {
-  const response = await fetch(`${baseUrl}${path}`, {
+/**
+ * O POST ao Prontuário.
+ *
+ * `jsonCall` e não `fetch`, desde a Fase 3: com TLS ligado, a pergunta "em
+ * qual autoridade certificadora este cliente confia?" tem de ser respondida
+ * POR CHAMADA — a CA é gerada na subida e não está no armazém do sistema. O
+ * `fetch` do Node só aceita isso por um objeto interno do runtime;
+ * `node:https` aceita `ca` como opção. Ver `packages/messaging/src/http-client.ts`.
+ */
+async function post(
+  baseUrl: string,
+  path: string,
+  body: unknown,
+  certificateAuthority: string | null,
+): Promise<JsonOutcome> {
+  const outcome = await jsonCall(`${baseUrl}${path}`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
+    ...(certificateAuthority === null ? {} : { ca: certificateAuthority }),
   })
-  const text = await response.text()
-  return { status: response.status, body: text.length === 0 ? null : (JSON.parse(text) as unknown) }
+  return { status: outcome.status, body: outcome.body }
 }
 
 function messageOf(outcome: JsonOutcome): string {
@@ -123,13 +140,18 @@ function translateHttp(step: StepName, outcome: JsonOutcome): never {
   throw new EhrCommandUnavailable(step, `HTTP ${outcome.status}: ${messageOf(outcome)}`)
 }
 
-export function remoteEhrPort(baseUrl: string): EhrPort {
+export function remoteEhrPort(
+  baseUrl: string,
+  certificateAuthority: string | null = null,
+): EhrPort {
   return {
     createPrescription: async (command) => {
-      const outcome = await post(baseUrl, '/prescriptions', {
-        ...command.request,
-        sagaId: command.sagaId,
-      })
+      const outcome = await post(
+        baseUrl,
+        '/prescriptions',
+        { ...command.request, sagaId: command.sagaId },
+        certificateAuthority,
+      )
       if (outcome.status !== 201) translateHttp('CreatePrescription', outcome)
       const body = outcome.body as { prescriptionId?: unknown }
       if (typeof body.prescriptionId !== 'string') {
@@ -142,6 +164,7 @@ export function remoteEhrPort(baseUrl: string): EhrPort {
         baseUrl,
         `/prescriptions/${encodeURIComponent(command.prescriptionId)}/fulfilment`,
         { sagaId: command.sagaId, dispensationId: command.dispensationId },
+        certificateAuthority,
       )
       if (outcome.status !== 200) translateHttp('MarkPrescriptionFulfilled', outcome)
     },
@@ -150,6 +173,7 @@ export function remoteEhrPort(baseUrl: string): EhrPort {
         baseUrl,
         `/prescriptions/${encodeURIComponent(command.prescriptionId)}/unfulfilment`,
         { sagaId: command.sagaId, reason: command.reason },
+        certificateAuthority,
       )
       if (outcome.status !== 200) translateHttp('MarkPrescriptionUnfulfilled', outcome)
     },

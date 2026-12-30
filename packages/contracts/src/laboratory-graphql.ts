@@ -54,3 +54,77 @@ export type Specimen = (typeof SPECIMENS)[number]
 
 /** O caminho HTTP em que o GraphQL atende. Um só, e declarado. */
 export const LABORATORY_GRAPHQL_PATH = '/graphql'
+
+// ───────────────────────────────────────────────────────────────────────────
+// AS CONSULTAS CANÔNICAS — e elas subiram do Laboratório para o CONTRATO na
+// Fase 3b, por uma razão de segurança e não de arrumação.
+//
+// O gateway precisa autorizar uma consulta GraphQL POR RECURSO, e para isso
+// ele precisa saber qual paciente a consulta alcança. Ler a variável
+// `patientId` do corpo NÃO BASTA e é uma armadilha com nome: nada impede um
+// cliente de mandar `exams(patientId: "PAT-0002")` com o literal dentro do
+// documento e `{"patientId":"PAT-0001"}` nas variáveis. O gateway autorizaria
+// um paciente e o Laboratório serviria outro.
+//
+// A defesa que fecha isso sem pôr um analisador de GraphQL dentro do gateway é
+// a LISTA DE CONSULTAS PERMITIDAS: o gateway aceita exatamente estes dois
+// documentos, por igualdade de texto, e lê a variável. Um documento fora da
+// lista é recusado — inclusive um documento legítimo que alguém escreveu à
+// mão. O custo está declarado: o gateway não é um endpoint GraphQL genérico, e
+// publicar uma consulta nova é um ato deliberado que aparece neste arquivo.
+//
+// É também por isso que elas moram AQUI e não em `apps/laboratory`: quatro
+// consumidores as usam — o spec do GraphQL, o spec do N+1, a demonstração e o
+// gateway —, e um serviço não pode importar o outro.
+
+/**
+ * A VISÃO COMPOSTA de um exame: exame, painel, analitos, laudo e medições,
+ * numa ida só. É esta a visão que a §7.1 cita; o REST precisaria de cinco.
+ */
+export const COMPOSED_EXAM_QUERY = `query ComposedExam($id: ID!) {
+  exam(id: $id) {
+    id
+    patientId
+    status
+    requestedOn
+    panel { code name specimen analytes { code name unit referenceLow referenceHigh } }
+    report {
+      id
+      conclusion
+      signedBy
+      reportedOn
+      measurements { value withinReferenceRange analyte { code name unit } }
+    }
+  }
+}`
+
+/**
+ * A MESMA visão, sobre a LISTA de exames de um paciente.
+ *
+ * É a consulta em que o N+1 aparece — cada item resolve `panel`, `analytes`,
+ * `report` e `measurements` — e é a que a matriz de conformidade compara com
+ * `GET /patients/:id/exams` e com o `subscribe` do WebSocket: as três
+ * perguntam pelo mesmo recurso, do mesmo paciente, pela mesma leitura.
+ */
+export const COMPOSED_EXAM_LIST_QUERY = `query ComposedExams($patientId: ID!) {
+  exams(patientId: $patientId) {
+    id
+    status
+    panel { code name analytes { code } }
+    report { id measurements { value withinReferenceRange } }
+  }
+}`
+
+/**
+ * De qual variável sai o alcance de cada consulta permitida.
+ *
+ * `patientId` resolve direto; `id` é o identificador de um EXAME e obriga o
+ * gateway a perguntar de quem ele é — a mesma chamada de posse que
+ * `GET /exams/:id` paga. Ver `apps/gateway/src/ownership.ts`.
+ */
+export const ALLOWED_GRAPHQL_QUERIES: Readonly<
+  Record<string, { readonly variable: 'patientId' | 'id'; readonly operation: string }>
+> = {
+  [COMPOSED_EXAM_QUERY]: { variable: 'id', operation: 'ComposedExam' },
+  [COMPOSED_EXAM_LIST_QUERY]: { variable: 'patientId', operation: 'ComposedExams' },
+}

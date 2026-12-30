@@ -55,6 +55,7 @@ export {
   type OutcomeResult,
 } from './src/fulfilment-commands.ts'
 export {
+  ownerOfPrescription,
   patientOf,
   prescriptionOf,
   prescriptionsOf,

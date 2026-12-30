@@ -22,11 +22,20 @@
 // provider; o hub é um objeto que esta função recebe por parâmetro, e se ele
 // não chegasse o TypeScript recusaria a chamada.
 //
-// **O gatilho para a exceção voltar a valer está nomeado:** a Fase 3b traz o
-// `apps/gateway`, e é lá que o argumento do framework passa a ter conteúdo —
-// autenticação, RBAC, auditoria, circuit breaker. Se aquele processo nascer
-// sobre NestJS **e** expuser WebSocket, esta é a primeira linha de revisão, e
-// está escrita aqui para não depender da memória de quem estiver escrevendo.
+// **O gatilho foi alcançado pela METADE na Fase 3b, e a exceção continua não se
+// aplicando.** O `apps/gateway` nasceu **e** expõe WebSocket (o `upgrade` em
+// `/notifications`, na 4000). O que não aconteceu é a outra metade: ele NÃO
+// nasceu sobre NestJS. A revisão foi feita — o argumento do framework passou a
+// ter conteúdo, com autenticação, RBAC, auditoria e circuit breaker — e o que
+// decidiu foi a regra de sempre: os pacotes do Nest declaram
+// `typescript ^5.x`/`^6.x`, este repositório roda TS 7 sem passo de build, e a
+// regra herdada do `api-styles-lab` é "resolver sem o pacote, nunca rebaixar o
+// TypeScript". Está escrito por extenso no topo de `apps/gateway/src/service.ts`
+// e no passo 5.
+//
+// **O gatilho continua registrado, com a metade que falta nomeada:** o dia em
+// que algum processo deste repositório expuser WebSocket a partir de um
+// contêiner de DI.
 //
 // ───────────────────────────────────────────────────────────────────────────
 // O PROTOCOLO, E POR QUE ELE TEM UMA CONFIRMAÇÃO.
@@ -38,6 +47,7 @@
 // tem teste intermitente — a mesma regra que fez `scripts/service-process.ts`
 // esperar pela linha de prontidão em vez de por dois segundos.
 import { createServer, type Server } from 'node:http'
+import { createServer as createSecureServer } from 'node:https'
 import { WebSocketServer, type WebSocket } from 'ws'
 import { ContractViolation, parseSubscribeCommand, SUBSCRIPTION_CONFIRMED } from '@hospital/contracts'
 import { listen, closeServer } from '@hospital/messaging'
@@ -53,12 +63,14 @@ export interface NotificationEndpoint {
 export async function startNotificationEndpoint(
   hub: ResultNotificationHub,
   port: number,
+  /** TLS, como dado. Ausente: texto claro. Ver `createJsonServer`. */
+  tls: { readonly key: string; readonly cert: string } | null = null,
 ): Promise<NotificationEndpoint> {
   // UM SERVIDOR HTTP PRÓPRIO, e não o do REST. A 4033 é a porta do plano para
   // a notificação, e dividir a porta com a leitura faria "o Laboratório
   // empurra" e "o Laboratório responde" serem a mesma superfície — que é
   // exatamente a confusão que a §7.1 existe para desfazer.
-  const server = createServer((_request, response) => {
+  const onRequest = (_request: unknown, response: import('node:http').ServerResponse): void => {
     // Qualquer requisição HTTP comum nesta porta é engano de quem chamou. Ela
     // responde dizendo o que a porta é, em vez de ficar pendurada.
     const payload = Buffer.from(
@@ -76,7 +88,11 @@ export async function startNotificationEndpoint(
       upgrade: 'websocket',
     })
     response.end(payload)
-  })
+  }
+  const server: Server =
+    tls === null
+      ? createServer(onRequest)
+      : (createSecureServer({ key: tls.key, cert: tls.cert }, onRequest) as Server)
 
   const sockets = new WebSocketServer({ server })
 

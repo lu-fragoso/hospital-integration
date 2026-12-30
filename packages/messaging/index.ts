@@ -78,5 +78,14 @@ export {
   type JsonResponse,
   type JsonServerOptions,
   type Route,
+  type TlsCredentials,
 } from './src/http.ts'
+export {
+  httpCall,
+  jsonCall,
+  HttpCallFailed,
+  type HttpRequestOptions,
+  type HttpResponse,
+  type JsonOutcome,
+} from './src/http-client.ts'
 export type { SqlExecutor } from './src/sql-executor.ts'

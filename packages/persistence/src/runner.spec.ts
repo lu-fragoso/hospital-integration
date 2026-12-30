@@ -38,7 +38,7 @@ function withoutComments(sql: string): string {
 }
 
 describe('the migration set, as it stands in phase 3', () => {
-  it('is the fourteen files, in the order the filenames impose', () => {
+  it('is the sixteen files, in the order the filenames impose', () => {
     // Pino literal, não contagem. Uma migration nova é um ato deliberado e tem
     // de aparecer num diff de teste; uma migration que SUMIU tem de ficar
     // vermelha em vez de ser varrida em silêncio.
@@ -57,21 +57,26 @@ describe('the migration set, as it stands in phase 3', () => {
       '011-pharmacy-saga-log-and-compensation.sql',
       '012-saga-orchestration-log.sql',
       '013-laboratory-exams-and-reports.sql',
+      '014-gateway-role.sql',
+      '015-audit-read-access.sql',
     ])
   })
 
-  it('applies two files as the superuser, and both exist to create a role', () => {
+  it('applies three files as the superuser, and all three exist to create a role', () => {
     // Esta é a asserção que impede o modo de falha mais confortável do
     // repositório: fazer tudo como `postgres` porque funciona sempre.
     //
-    // ERAM DUAS A PARTIR DA FASE 2, e a segunda tem a mesma justificativa
-    // estrutural da primeira: `CREATE ROLE` não é delegável, e o mediador da
-    // saga precisou de um role próprio. Nenhuma outra migration pode entrar
-    // nesta lista sem que o diff deste teste mostre.
+    // SÃO TRÊS A PARTIR DA FASE 3b, e as três têm a MESMA justificativa
+    // estrutural: `CREATE ROLE` não é delegável. A segunda nasceu com o
+    // mediador da saga, a terceira com o gateway. Nenhuma outra migration pode
+    // entrar nesta lista sem que o diff deste teste mostre.
     const asAdmin = migrations.filter((migration) => migration.applyAs === ADMIN_ROLE)
     expect(asAdmin.map((migration) => migration.filename)).toEqual([
       '000-bootstrap-roles-and-schemas.sql',
       '009-saga-role-and-schema.sql',
+      // A Fase 3b cria `gateway_app`, e `CREATE ROLE` não é delegável. É a
+      // MESMA exceção estrutural das duas acima, e não uma terceira.
+      '014-gateway-role.sql',
     ])
   })
 
@@ -96,6 +101,12 @@ describe('the migration set, as it stands in phase 3', () => {
       // existiam desde a migration 000 — a Fase 0 criou a fronteira de todos
       // de uma vez —, e por isso a 013 NÃO precisa do superusuário.
       '013-laboratory-exams-and-reports.sql -> laboratory_app',
+      // O GATEWAY, da Fase 3b, e as duas linhas dizem a divisão de poder: o
+      // superusuário CRIA o role, e o dono da auditoria concede o que ele
+      // pode fazer na trilha. Se o gateway fosse dono do schema de auditoria,
+      // o `REVOKE UPDATE, DELETE` seria reversível por quem ele restringe.
+      '014-gateway-role.sql -> admin',
+      '015-audit-read-access.sql -> audit_owner',
     ])
   })
 
@@ -201,6 +212,7 @@ describe('password substitution', () => {
           POSTGRES_READMODEL_APP_PASSWORD: 'd',
           POSTGRES_AUDIT_OWNER_PASSWORD: 'e',
           POSTGRES_SAGA_APP_PASSWORD: 'f',
+          POSTGRES_GATEWAY_APP_PASSWORD: 'g',
         }),
       )
       expect(filled, migration.filename).not.toContain('${')
@@ -246,6 +258,11 @@ describe('no domain table carries DEFAULT now()', () => {
       '011-pharmacy-saga-log-and-compensation.sql',
       '012-saga-orchestration-log.sql',
       '013-laboratory-exams-and-reports.sql',
+      // AS DUAS DA FASE 3b NÃO ESTÃO AQUI, e a ausência das duas tem motivo
+      // diferente: a 014 é aplicada pelo SUPERUSUÁRIO (ela cria um role, e
+      // `CREATE ROLE` não é delegável), e a 015 toca o schema `audit`, que é a
+      // exceção declarada do determinismo. Nenhuma das duas cria tabela de
+      // domínio.
     ])
   })
 
@@ -261,9 +278,19 @@ describe('no domain table carries DEFAULT now()', () => {
     // A exceção é exercitada em vez de só escrita: se alguém remover o relógio
     // real da auditoria, a decisão muda e este teste é onde ela aparece.
     const auditMigrations = migrations.filter((migration) => migration.filename.includes('audit'))
-    expect(auditMigrations).toHaveLength(2)
-    for (const migration of auditMigrations) {
+    expect(auditMigrations).toHaveLength(3)
+    // A 015 é a exceção DA exceção: ela ESTENDE a trilha com três colunas e
+    // não cria tabela nenhuma, então não há `DEFAULT now()` nela. O que ela
+    // tem são dois `DROP DEFAULT`, que é o oposto — ver o comentário no topo
+    // daquele arquivo para por que o default existe e por que ele sai.
+    const creating = auditMigrations.filter(
+      (migration) => !migration.filename.includes('015-'),
+    )
+    expect(creating).toHaveLength(2)
+    for (const migration of creating) {
       expect(withoutComments(migration.rawSql), migration.filename).toMatch(/DEFAULT now\(\)/)
     }
+    const extending = auditMigrations.find((migration) => migration.filename.includes('015-'))
+    expect(withoutComments(extending?.rawSql ?? ''), '015').toMatch(/DROP DEFAULT/)
   })
 })

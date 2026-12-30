@@ -45,6 +45,8 @@ const DECISIONS = [
   'measurement.latency',
   'persistence.logical-separation',
   'saga.variant-comparison',
+  'security.issuer-split',
+  'security.policy-decision-point',
   'transport.exam-composed-view.graphql',
   'transport.exam-notification.websocket',
   'transport.patient-sync.rest',

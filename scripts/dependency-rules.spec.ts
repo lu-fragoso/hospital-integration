@@ -34,6 +34,9 @@ const DECLARED_RULES = [
   'domain-is-pure',
   'messaging-does-not-know-the-domain',
   'nothing-imports-the-fixtures',
+  // A regra da Fase 3b: o par de chaves do emissor local é fixture declarada
+  // e o CI falha se código de produção a alcançar. Ver `.dependency-cruiser.js`.
+  'nothing-outside-tests-uses-the-test-issuer',
   'only-the-orchestrator-knows-the-sequence',
   'persistence-does-not-define-the-domain',
   'services-do-not-import-each-other',
@@ -55,6 +58,7 @@ const EXPECTED: Readonly<Record<string, { modules: number; violations: number }>
   'domain-is-pure': { modules: 2, violations: 1 },
   'messaging-does-not-know-the-domain': { modules: 2, violations: 1 },
   'nothing-imports-the-fixtures': { modules: 2, violations: 1 },
+  'nothing-outside-tests-uses-the-test-issuer': { modules: 2, violations: 1 },
   'only-the-orchestrator-knows-the-sequence': { modules: 2, violations: 1 },
   'persistence-does-not-define-the-domain': { modules: 2, violations: 1 },
   'services-do-not-import-each-other': { modules: 2, violations: 1 },

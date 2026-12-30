@@ -23,6 +23,7 @@
 // ver o 200 com erro dentro, e é com ele que a falha construída é escrita.
 import { Buffer } from 'node:buffer'
 import { WebSocket } from 'ws'
+import { httpCall } from '@hospital/messaging'
 import {
   parseServerMessage,
   LABORATORY_GRAPHQL_PATH,
@@ -56,18 +57,40 @@ export class GraphQLRefused extends Error {
   }
 }
 
+/**
+ * O que um cliente deste repositório precisa saber para falar com um endpoint
+ * que pode estar em TLS.
+ *
+ * `ca` É A CA INTERNA, gerada na subida. Sem ela, um cliente que falasse com a
+ * 4032 em TLS receberia `UNABLE_TO_VERIFY_LEAF_SIGNATURE` — o armazém de
+ * confiança do sistema não conhece esta raiz, e não deve conhecer.
+ * `authorization` existe para o caminho que passa pelo GATEWAY, em que a mesma
+ * consulta viaja com token.
+ */
+export interface GraphQLClientOptions {
+  readonly ca?: string
+  readonly authorization?: string
+}
+
 /** A requisição crua. Devolve o que veio, inclusive um 200 com `errors`. */
 export async function graphqlPost(
   baseUrl: string,
   query: string,
   variables: Readonly<Record<string, unknown>> = {},
+  options: GraphQLClientOptions = {},
 ): Promise<GraphQLOutcome> {
-  const response = await fetch(`${baseUrl}${LABORATORY_GRAPHQL_PATH}`, {
+  const response = await httpCall(`${baseUrl}${LABORATORY_GRAPHQL_PATH}`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: {
+      'content-type': 'application/json',
+      ...(options.authorization === undefined
+        ? {}
+        : { authorization: options.authorization }),
+    },
     body: JSON.stringify({ query, variables }),
+    ...(options.ca === undefined ? {} : { ca: options.ca }),
   })
-  const text = await response.text()
+  const text = response.body.toString('utf8')
   let body: GraphQLBody
   try {
     body = JSON.parse(text) as GraphQLBody
@@ -87,8 +110,9 @@ export async function graphqlQuery<T>(
   baseUrl: string,
   query: string,
   variables: Readonly<Record<string, unknown>> = {},
+  options: GraphQLClientOptions = {},
 ): Promise<T> {
-  const outcome = await graphqlPost(baseUrl, query, variables)
+  const outcome = await graphqlPost(baseUrl, query, variables, options)
   const errors = outcome.body.errors ?? []
   if (outcome.status !== 200 || errors.length > 0) {
     throw new GraphQLRefused(
@@ -140,6 +164,26 @@ export class NotificationNeverArrived extends Error {
   }
 }
 
+/**
+ * A ASSINATURA FOI RECUSADA — e este erro existe por causa do gateway.
+ *
+ * Antes da Fase 3b o socket do Laboratório só recusava mensagem malformada, e
+ * o cliente podia esperar pela confirmação sem mais. Com o gateway na frente,
+ * uma assinatura pode ser NEGADA POR POLÍTICA: o servidor responde
+ * `{"type":"error"}` e fecha. Um cliente que continuasse esperando por
+ * `subscribed` ficaria pendurado até o cão de guarda — e um teste de negação
+ * passaria a custar o prazo inteiro, o que é a forma mais cara de uma suíte
+ * ficar lenta sem ficar melhor.
+ *
+ * A recusa chega AO MESMO TEMPO em que o servidor a escreve, por evento.
+ */
+export class SubscriptionRefused extends Error {
+  constructor(readonly reason: string) {
+    super(`the subscription was refused: ${reason}`)
+    this.name = 'SubscriptionRefused'
+  }
+}
+
 export interface SubscribedSocket {
   readonly socket: WebSocket
   /** A primeira mensagem — já recebida ou futura — que casar com o predicado. */
@@ -152,12 +196,28 @@ export interface SubscribedSocket {
 
 const DEFAULT_WATCHDOG_MILLISECONDS = 15_000
 
+/**
+ * `ca` e `authorization` pelo mesmo motivo do cliente GraphQL: a 4033 pode
+ * estar em TLS, e o mesmo `subscribe` atravessa o gateway com token.
+ */
+export interface SubscribeOptions {
+  readonly waitMilliseconds?: number
+  readonly ca?: string
+  readonly authorization?: string
+}
+
 export async function subscribeToPatient(
   url: string,
   patientId: string,
-  waitMilliseconds = DEFAULT_WATCHDOG_MILLISECONDS,
+  options: SubscribeOptions = {},
 ): Promise<SubscribedSocket> {
-  const socket = new WebSocket(url)
+  const waitMilliseconds = options.waitMilliseconds ?? DEFAULT_WATCHDOG_MILLISECONDS
+  const socket = new WebSocket(url, {
+    ...(options.ca === undefined ? {} : { ca: options.ca }),
+    ...(options.authorization === undefined
+      ? {}
+      : { headers: { authorization: options.authorization } }),
+  })
   const received: LaboratoryServerMessage[] = []
   const waiting: {
     matches: (message: LaboratoryServerMessage) => boolean
@@ -210,6 +270,16 @@ export async function subscribeToPatient(
     socket.once('error', (error: Error) => reject(error))
   })
   socket.send(JSON.stringify({ type: SUBSCRIBE, patientId }))
-  await subscribed.next((message) => message.type === 'subscribed')
+  // ESPERA PELAS DUAS RESPOSTAS POSSÍVEIS, não só pela boa. Ver
+  // `SubscriptionRefused`: com o gateway na frente, "negado" é uma resposta
+  // legítima do protocolo, e esperar só pela confirmação transformaria toda
+  // negação num prazo estourado.
+  const answer = await subscribed.next(
+    (message) => message.type === 'subscribed' || message.type === 'error',
+  )
+  if (answer.type === 'error') {
+    await subscribed.close()
+    throw new SubscriptionRefused(answer.message)
+  }
   return subscribed
 }

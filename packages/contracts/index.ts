@@ -24,6 +24,9 @@ export {
   type ReserveStockResponseWire,
 } from './src/pharmacy-grpc.ts'
 export {
+  ALLOWED_GRAPHQL_QUERIES,
+  COMPOSED_EXAM_LIST_QUERY,
+  COMPOSED_EXAM_QUERY,
   EXAM_STATUSES,
   SPECIMENS,
   LABORATORY_GRAPHQL_PATH,

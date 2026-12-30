@@ -38,6 +38,7 @@ import {
 import { ORCHESTRATION_SAGA_PREFIX } from '@hospital/saga'
 import { SagaMediator } from '@hospital/saga/orchestration'
 import type { Environment } from '@hospital/persistence'
+import { readCertificateAuthority, readTlsMaterial } from '@hospital/security'
 import type { Kysely } from 'kysely'
 import { openOrchestrationDatabase, type OrchestrationDatabase } from './database.ts'
 import { orchestratorRoutes, translateOrchestratorError } from './http-server.ts'
@@ -63,8 +64,18 @@ export function orchestratorHttpPortFrom(environment: Environment): number {
   return value
 }
 
-export function ehrBaseUrlFrom(environment: Environment): string {
-  return `http://${required(environment, 'EHR_HTTP_HOST')}:${required(environment, 'EHR_HTTP_PORT')}`
+/**
+ * O ESQUEMA SEGUE O TLS, decidido numa linha só.
+ *
+ * Com `HOSPITAL_TLS_DIR` ligado o Prontuário atende HTTPS e o mediador o
+ * alcança por HTTPS, validando contra a CA interna. Sem ele, os dois estão em
+ * texto claro. Um mediador que falasse `http` com um servidor TLS produziria
+ * um erro de protocolo em vez de um erro de confiança — e um erro de
+ * protocolo não diz a ninguém que a configuração está errada.
+ */
+export function ehrBaseUrlFrom(environment: Environment, secure: boolean): string {
+  const scheme = secure ? 'https' : 'http'
+  return `${scheme}://${required(environment, 'EHR_HTTP_HOST')}:${required(environment, 'EHR_HTTP_PORT')}`
 }
 
 export function pharmacyAddressFrom(environment: Environment): string {
@@ -93,21 +104,33 @@ export async function startOrchestrator(
   await broker.declareExchange()
   await broker.declareDeadLetter()
 
-  const pharmacy = remotePharmacyPort(pharmacyAddressFrom(environment))
+  // A CA INTERNA, lida uma vez. Ela decide o esquema das duas chamadas de
+  // saída e é o que o cliente gRPC e o cliente HTTP usam para validar o outro
+  // lado — nunca o armazém de confiança do sistema, que não conhece esta raiz.
+  const certificateAuthority = readCertificateAuthority(environment)
+  const pharmacy = remotePharmacyPort(pharmacyAddressFrom(environment), certificateAuthority)
   const mediator = new SagaMediator<OrchestrationDatabase>({
     database: connection.database,
     clock,
     sagaIds: new SequenceIdFactory('saga_number', ORCHESTRATION_SAGA_PREFIX, 5),
     eventIds: new SequenceIdFactory('event_number', 'EVT-SAG-', 5),
-    ports: { ehr: remoteEhrPort(ehrBaseUrlFrom(environment)), pharmacy },
+    ports: {
+      ehr: remoteEhrPort(
+        ehrBaseUrlFrom(environment, certificateAuthority !== null),
+        certificateAuthority,
+      ),
+      pharmacy,
+    },
   })
 
   const relay = new OutboxRelay(connection.database, broker.deadLetterPublisher(), clock)
   const pump = new MessagingPump(relay, [])
 
+  const tls = readTlsMaterial(environment, 'orchestrator')
   const httpServer: Server = createJsonServer({
     routes: orchestratorRoutes({ mediator, pump }),
     translateError: translateOrchestratorError,
+    ...(tls === null ? {} : { tls: { key: tls.key, cert: tls.cert } }),
   })
   const address = await listen(httpServer, orchestratorHttpPortFrom(environment))
 

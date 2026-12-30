@@ -1,0 +1,16 @@
+{
+  "name": "@hospital/security",
+  "version": "0.1.0",
+  "private": true,
+  "type": "commonjs",
+  "exports": {
+    ".": "./index.ts",
+    "./testing": "./testing/index.ts"
+  },
+  "dependencies": {
+    "@hospital/messaging": "workspace:^"
+  },
+  "devDependencies": {
+    "@hospital/persistence": "workspace:^"
+  }
+}

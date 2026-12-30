@@ -75,3 +75,28 @@ export async function examOf(
     reportId: reports.get(examId)?.id ?? null,
   }
 }
+
+/**
+ * DE QUEM É ESTE EXAME — a pergunta que o GATEWAY faz, e só ele.
+ *
+ * Mesma razão e mesmo custo da irmã dela no Prontuário: o gateway autoriza por
+ * RECURSO, precisa saber de quem o recurso é, e não enxerga o schema
+ * `laboratory` — ele conecta como `gateway_app`, que tem `USAGE` em `audit` e
+ * em mais nada (migration 014). Ver `apps/gateway/src/ownership.ts` para o
+ * preço e para o gatilho que o remove.
+ *
+ * ELA DEVOLVE O MÍNIMO: o identificador do paciente, e nada do laudo. Uma rota
+ * de posse que devolvesse o exame inteiro seria a leitura acontecendo ANTES da
+ * autorização.
+ */
+export async function ownerOfExam(
+  database: Kysely<LaboratoryDatabase>,
+  examId: string,
+): Promise<string | null> {
+  const row = await database
+    .selectFrom('exams')
+    .select('patient_id')
+    .where('id', '=', examId)
+    .executeTakeFirst()
+  return row?.patient_id ?? null
+}

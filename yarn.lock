@@ -508,8 +508,24 @@ __metadata:
     "@hospital/messaging": "workspace:^"
     "@hospital/persistence": "workspace:^"
     "@hospital/saga": "workspace:^"
+    "@hospital/security": "workspace:^"
     kysely: "npm:^0.29.10"
     pg: "npm:^8.23.1"
+  languageName: unknown
+  linkType: soft
+
+"@hospital/gateway@workspace:apps/gateway":
+  version: 0.0.0-use.local
+  resolution: "@hospital/gateway@workspace:apps/gateway"
+  dependencies:
+    "@grpc/grpc-js": "npm:^1.14.7"
+    "@hospital/contracts": "workspace:^"
+    "@hospital/messaging": "workspace:^"
+    "@hospital/persistence": "workspace:^"
+    "@hospital/security": "workspace:^"
+    "@types/ws": "npm:^8.18.1"
+    pg: "npm:^8.23.1"
+    ws: "npm:^8.18.3"
   languageName: unknown
   linkType: soft
 
@@ -521,6 +537,7 @@ __metadata:
     "@hospital/contracts": "workspace:^"
     "@hospital/messaging": "workspace:^"
     "@hospital/persistence": "workspace:^"
+    "@hospital/security": "workspace:^"
     "@types/ws": "npm:^8.18.1"
     dataloader: "npm:^2.2.3"
     graphql: "npm:^16.11.0"
@@ -550,6 +567,7 @@ __metadata:
     "@hospital/messaging": "workspace:^"
     "@hospital/persistence": "workspace:^"
     "@hospital/saga": "workspace:^"
+    "@hospital/security": "workspace:^"
     kysely: "npm:^0.29.10"
     pg: "npm:^8.23.1"
   languageName: unknown
@@ -574,6 +592,7 @@ __metadata:
     "@hospital/messaging": "workspace:^"
     "@hospital/persistence": "workspace:^"
     "@hospital/saga": "workspace:^"
+    "@hospital/security": "workspace:^"
     kysely: "npm:^0.29.10"
     pg: "npm:^8.23.1"
   languageName: unknown
@@ -589,6 +608,15 @@ __metadata:
     "@hospital/persistence": "workspace:^"
     kysely: "npm:^0.29.10"
     pg: "npm:^8.23.1"
+  languageName: unknown
+  linkType: soft
+
+"@hospital/security@workspace:^, @hospital/security@workspace:packages/security":
+  version: 0.0.0-use.local
+  resolution: "@hospital/security@workspace:packages/security"
+  dependencies:
+    "@hospital/messaging": "workspace:^"
+    "@hospital/persistence": "workspace:^"
   languageName: unknown
   linkType: soft
 

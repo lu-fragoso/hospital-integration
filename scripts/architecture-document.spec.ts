@@ -9,10 +9,12 @@
 // um passo "Pronto" existe, não contém marcador de pendência, e um arquivo que
 // exista está declarado no índice.
 //
-// O guarda que cruza nomes de serviço dos passos 6 e 12 com o
-// `docker-compose.yml` NÃO está aqui, e a ausência é declarada no próprio
-// índice: não existe passo 6 nem serviço de aplicação neste commit, e um
-// guarda que cruza duas listas vazias passa verde sem conferir nada.
+// O QUARTO GUARDA CHEGOU NA FASE 3, e ele é o que o plano pede nominalmente:
+// "um passo que descreve componente ausente do `docker-compose.yml` é erro de
+// build". Ele não existia porque não existia passo 6 — e um guarda que cruza
+// duas listas vazias passa verde sem conferir nada. Agora ele cruza nos DOIS
+// sentidos, e a segunda direção é a que pega o modo de falha real: o documento
+// ficando para trás quando um container novo entra no compose.
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -42,7 +44,10 @@ const READY_STEPS: Readonly<Record<string, string>> = {
   '3': '03-estilo-arquitetural.md',
   '4': '04-plataforma-tecnologica.md',
   '5': '05-visualizacao-logica.md',
+  '6': '06-topologia-fisica.md',
   '7': '07-persistencia.md',
+  '9': '09-seguranca.md',
+  '10': '10-interoperabilidade.md',
 }
 
 /**
@@ -110,11 +115,11 @@ describe('the index and the files agree', () => {
     // que este repositório trata como a pior que existe. A regra é exercitada
     // aqui contra uma linha de índice fabricada, de modo que ela continue
     // sabida funcionando até a próxima fase reabrir um passo de verdade.
-    const pretend = '| 9 | Segurança | **REABERTO na Fase 3.** **Pronto** | 3 |'
+    const pretend = '| 8 | Apresentação | **REABERTO na Fase 5.** **Pronto** | 5 |'
     expect(pretend).toContain('REABERTO')
     expect(pretend).toContain('**Pronto')
-    const row = rowFor('9')
-    expect(row, 'step 9 has a row in the real index').toBeDefined()
+    const row = rowFor('8')
+    expect(row, 'step 8 has a row in the real index').toBeDefined()
     expect(row).not.toContain('REABERTO')
   })
 
@@ -129,15 +134,16 @@ describe('the index and the files agree', () => {
 })
 
 describe('a step marked ready carries no pending marker', () => {
-  it('scans every written step, and six of them exist', () => {
+  it('scans every written step, and nine of them exist', () => {
     // O piso da varredura: sem ele, um filtro que parasse de casar deixaria
     // este bloco verde tendo lido zero arquivos.
     //
-    // TRÊS PRONTOS E TRÊS REABERTOS. Eram seis prontos ao fim da Fase 1; a
-    // Fase 2 reabriu três, porque o sistema que eles descrevem mudou. A
-    // varredura de marcadores de pendência roda sobre OS SEIS, porque um passo
-    // reaberto continua sendo texto publicado.
-    expect(Object.keys(READY_STEPS)).toHaveLength(6)
+    // NOVE PRONTOS AO FIM DA FASE 3. Eram seis; a Fase 3b acrescentou o passo
+    // 6 (topologia física, que o gateway tornou escrevível), o 9 (segurança) e
+    // o 10 (interoperabilidade). A varredura de marcadores de pendência roda
+    // sobre todos eles, porque um passo reaberto continua sendo texto
+    // publicado.
+    expect(Object.keys(READY_STEPS)).toHaveLength(9)
     // NENHUM REABERTO NESTE COMMIT. A Fase 2 reabriu três e fechou os três: o
     // estilo arquitetural com a comparação medida, a visualização lógica com o
     // mediador e `packages/saga`, e a persistência com o schema `saga`.
@@ -182,5 +188,64 @@ describe('a step marked ready carries no pending marker', () => {
   it('says, in the index, which step is ready and which is not written', () => {
     expect(index).toContain('**Pronto**')
     expect(index).toContain('Não escrito')
+  })
+})
+
+/**
+ * OS NOMES DE SERVIÇO QUE O PASSO 6 CITA, extraídos da tabela dele.
+ *
+ * A tabela tem a forma `| \`nome\` | imagem | portas |`, e o nome em crase é a
+ * primeira coluna. Extrair do TEXTO e não de uma lista escrita à mão é a coisa
+ * inteira: uma lista repetida aqui seria uma segunda descrição do documento, e
+ * "o passo 6 cita todos os serviços" passaria a significar "a lista que eu
+ * escrevi cita todos os serviços".
+ */
+function servicesCitedInStepSix(): readonly string[] {
+  const text = readFileSync(join(REPOSITORY_ROOT, DIRECTORY, '06-topologia-fisica.md'), 'utf8')
+  const names: string[] = []
+  for (const line of text.split(LINE_BREAK)) {
+    const match = /^\|\s*`([a-z][a-z0-9_-]*)`\s*\|/.exec(line)
+    if (match?.[1] !== undefined) names.push(match[1])
+  }
+  return [...new Set(names)].sort()
+}
+
+/** Os serviços declarados no `docker-compose.yml`, lidos do arquivo. */
+function servicesInTheCompose(): readonly string[] {
+  const text = readFileSync(join(REPOSITORY_ROOT, 'docker-compose.yml'), 'utf8')
+  const lines = text.split(LINE_BREAK)
+  const start = lines.indexOf('services:')
+  if (start === -1) throw new Error('docker-compose.yml has no "services:" block')
+  const names: string[] = []
+  for (const line of lines.slice(start + 1)) {
+    // Uma linha de primeiro nível (coluna zero) encerra o bloco de serviços.
+    if (/^[a-z]/.test(line)) break
+    const match = /^ {2}([a-z][a-z0-9_-]*):\s*$/.exec(line)
+    if (match?.[1] !== undefined) names.push(match[1])
+  }
+  return [...new Set(names)].sort()
+}
+
+describe('step 6 and the docker-compose.yml name the same services', () => {
+  const cited = servicesCitedInStepSix()
+  const declared = servicesInTheCompose()
+
+  it('finds a floor of services on both sides, so neither list is empty', () => {
+    // O piso. Sem ele, um regex que parasse de casar deixaria as duas listas
+    // vazias e a comparação abaixo passaria verde tendo lido nada — que é a
+    // pior forma de verde que existe, e a razão pela qual este guarda não
+    // existia antes do passo 6.
+    expect(cited.length).toBeGreaterThanOrEqual(9)
+    expect(declared.length).toBeGreaterThanOrEqual(9)
+  })
+
+  it('cites every service the compose declares, and declares every service it cites', () => {
+    expect(cited).toEqual(declared)
+  })
+
+  it('CONSTRUCTED FAILURE: a service missing from one side is caught', () => {
+    const withoutTheGateway = declared.filter((service) => service !== 'gateway')
+    expect(withoutTheGateway).not.toEqual(declared)
+    expect(cited).not.toEqual(withoutTheGateway)
   })
 })
