@@ -12,6 +12,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { CountingClock, SystemClock, clockFromEnvironment, isoUtc } from './clock.ts'
+import { stripComments } from '../../../scripts/source-scan.ts'
 
 describe('the counting clock is a counter, not a frozen instant', () => {
   it('advances by a declared step on every reading', () => {
@@ -106,9 +107,6 @@ const CLOCK_READS = [
  * é código, e os arquivos que legitimamente o contêm estão nomeados na lista
  * acima em vez de serem perdoados por uma regra genérica.
  */
-export function stripComments(source: string): string {
-  return source.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|[^:])\/\/[^\r\n]*/g, '$1 ')
-}
 
 function sourceFiles(directory: string): readonly string[] {
   const found: string[] = []

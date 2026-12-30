@@ -115,9 +115,28 @@ export async function readJsonBody(request: IncomingMessage): Promise<unknown> {
   return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown
 }
 
+/**
+ * O GANCHO DO LIMITE DE TRANSPORTE — e ele é código de produção, não um
+ * ponto de extensão genérico.
+ *
+ * A Fase 2 injeta falha de infraestrutura em TRÊS limites: um interceptor do
+ * servidor gRPC, um middleware do consumidor AMQP, e este. O terceiro existe
+ * porque os comandos que o mediador manda ao Prontuário atravessam REST — o
+ * gRPC da §7.1 é a fronteira Prontuário → Farmácia, e inventar um segundo
+ * contrato gRPC só para ter um lugar onde injetar seria desenhar a arquitetura
+ * em volta do teste.
+ *
+ * O gancho roda ANTES do handler, vê a rota e o corpo já lidos, e pode
+ * derrubar a requisição como a rede a derrubaria. Quem o fornece é a raiz de
+ * composição do serviço; quando a injeção está desligada por ambiente ele não
+ * faz nada, e é esse o controle negativo de todo cenário de compensação.
+ */
+export type BeforeHandler = (request: JsonRequest, route: Route) => void
+
 export interface JsonServerOptions {
   readonly routes: readonly Route[]
   readonly translateError?: ErrorTranslator
+  readonly beforeHandler?: BeforeHandler
 }
 
 export function createJsonServer(options: JsonServerOptions): Server {
@@ -142,13 +161,18 @@ async function handle(
   }
   try {
     const body = await readJsonBody(request)
-    const result = await matched.route.handler({
+    const jsonRequest: JsonRequest = {
       method: request.method ?? 'GET',
       path: url.pathname,
       params: matched.params,
       query: url.searchParams,
       body,
-    })
+    }
+    // O limite de transporte. Ver `BeforeHandler`: o que ele lança é traduzido
+    // pelo serviço como qualquer outro erro, e por isso uma falha injetada
+    // chega a quem chamou com o mesmo formato de uma falha de verdade.
+    options.beforeHandler?.(jsonRequest, matched.route)
+    const result = await matched.route.handler(jsonRequest)
     write(response, result)
   } catch (error) {
     const translated = options.translateError?.(error) ?? null

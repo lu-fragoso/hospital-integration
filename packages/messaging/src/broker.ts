@@ -113,7 +113,32 @@ export function topologyPrefixOf(environment: BrokerEnvironment): string {
 export interface QueueBinding {
   readonly queue: string
   readonly routingKeys: readonly EventType[]
+  /**
+   * Quando `true`, a fila é declarada com `x-dead-letter-exchange` apontando
+   * para a dead-letter exchange desta topologia. Uma mensagem recusada com
+   * `requeue: false` deixa de ser descartada e passa a ser ROTEADA PELO
+   * BROKER para a DLQ — o roteamento é dele, não do consumidor, e é por isso
+   * que esta é uma propriedade da DECLARAÇÃO e não uma chamada no handler.
+   */
+  readonly deadLetter?: boolean
 }
+
+/**
+ * O NOME BASE DA DEAD-LETTER EXCHANGE e da fila que a escuta.
+ *
+ * Por que RabbitMQ e não NATS ou Redis Streams: a decisão D4 do plano nomeia
+ * exatamente isto. "O caso 'a compensação em si falha' precisa de um destino,
+ * e uma DLQ é o destino honesto."
+ *
+ * A fila liga em `#`, que casa toda routing key: o que chega aqui chega porque
+ * alguém desistiu dele, e desistir é indiferente ao assunto da mensagem. Os
+ * dois caminhos que terminam nela são a mensagem de compensação recusada pelo
+ * consumidor coreografado e o registro `saga.compensation.failed` que o
+ * mediador publica — mesmo destino, para que "onde eu procuro uma saga presa"
+ * tenha uma resposta só.
+ */
+export const DEAD_LETTER_EXCHANGE = 'hospital.dead-letter'
+export const DEAD_LETTER_QUEUE = 'hospital.dead-letter.queue'
 
 export interface DeliveredMessage {
   /** O `eventId` do envelope. É a chave do inbox. */
@@ -130,6 +155,10 @@ export class BrokerSession {
     private readonly channel: amqp.ConfirmChannel,
     /** O exchange desta sessão: o do contrato, com o prefixo de topologia. */
     readonly exchange: string,
+    /** A dead-letter exchange desta sessão, com o mesmo prefixo. */
+    readonly deadLetterExchange: string,
+    /** A fila que escuta a dead-letter exchange, com o mesmo prefixo. */
+    readonly deadLetterQueue: string,
   ) {}
 
   /**
@@ -141,7 +170,13 @@ export class BrokerSession {
   static async open(url: string, prefix = ''): Promise<BrokerSession> {
     const model = await amqp.connect(url)
     const channel = await model.createConfirmChannel()
-    return new BrokerSession(model, channel, `${prefix}${EXCHANGE}`)
+    return new BrokerSession(
+      model,
+      channel,
+      `${prefix}${EXCHANGE}`,
+      `${prefix}${DEAD_LETTER_EXCHANGE}`,
+      `${prefix}${DEAD_LETTER_QUEUE}`,
+    )
   }
 
   /**
@@ -151,6 +186,28 @@ export class BrokerSession {
    */
   async declareExchange(): Promise<void> {
     await this.channel.assertExchange(this.exchange, 'topic', { durable: true })
+  }
+
+  /**
+   * A DEAD-LETTER EXCHANGE E A FILA QUE A ESCUTA.
+   *
+   * Declarada por quem sobe, como o exchange de eventos: "o serviço sobe e
+   * funciona" numa máquina limpa é uma propriedade que se perde no dia em que
+   * ela depende de um script de infraestrutura ter rodado antes.
+   *
+   * `topic` e binding em `#`: a fila recebe tudo o que for roteado para cá.
+   * Uma DLQ que filtrasse por assunto deixaria mensagens mortas sem destino,
+   * e mensagem morta sem destino é mensagem perdida com aparência de ordem.
+   */
+  async declareDeadLetter(): Promise<void> {
+    await this.channel.assertExchange(this.deadLetterExchange, 'topic', { durable: true })
+    await this.channel.assertQueue(this.deadLetterQueue, { durable: true })
+    await this.channel.bindQueue(this.deadLetterQueue, this.deadLetterExchange, '#')
+  }
+
+  /** Onde o relay do mediador publica: a DLX, e não o exchange de eventos. */
+  deadLetterPublisher(): EventPublisher {
+    return this.publisherFor(this.deadLetterExchange)
   }
 
   /**
@@ -168,13 +225,26 @@ export class BrokerSession {
           'receives nothing, and a consumer reading it would wait forever without an error.',
       )
     }
-    await this.channel.assertQueue(binding.queue, { durable: true })
+    await this.channel.assertQueue(binding.queue, {
+      durable: true,
+      // A fila declara PARA ONDE vão as mensagens que ela recusar sem
+      // requeue. Sem este argumento, `nack(requeue: false)` DESCARTA a
+      // mensagem — e uma compensação que falha desapareceria em silêncio, que
+      // é o oposto exato do comportamento exigido.
+      ...(binding.deadLetter === true
+        ? { arguments: { 'x-dead-letter-exchange': this.deadLetterExchange } }
+        : {}),
+    })
     for (const routingKey of binding.routingKeys) {
       await this.channel.bindQueue(binding.queue, this.exchange, routingKeyOf(routingKey))
     }
   }
 
   publisher(): EventPublisher {
+    return this.publisherFor(this.exchange)
+  }
+
+  private publisherFor(exchange: string): EventPublisher {
     return {
       publish: async (event: PendingEvent): Promise<void> => {
         const envelope = {
@@ -186,7 +256,7 @@ export class BrokerSession {
           payload: event.payload,
         }
         this.channel.publish(
-          this.exchange,
+          exchange,
           routingKeyOf(event.eventType),
           Buffer.from(JSON.stringify(envelope), 'utf8'),
           {
@@ -226,6 +296,19 @@ export class BrokerSession {
    */
   nack(message: amqp.Message): void {
     this.channel.nack(message, false, true)
+  }
+
+  /**
+   * Recusa a mensagem SEM devolvê-la à fila.
+   *
+   * Numa fila declarada com `deadLetter: true` o broker a roteia para a
+   * dead-letter exchange; numa fila sem esse argumento ela seria DESCARTADA.
+   * A diferença é inteira do broker, e é por isso que a declaração é onde a
+   * decisão mora — um consumidor que chamasse isto contra uma fila mal
+   * declarada perderia a mensagem achando que a tinha guardado.
+   */
+  deadLetter(message: amqp.Message): void {
+    this.channel.nack(message, false, false)
   }
 
   /**
