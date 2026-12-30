@@ -17,6 +17,7 @@ import { MarkPrescriptionUnfulfilled } from './mark-prescription-unfulfilled.ts'
 import { ReleaseReservation } from './release-reservation.ts'
 import { ReserveStock } from './reserve-stock.ts'
 import type { SagaStep } from './step.ts'
+import { catalogueOfSteps, serviceOf, stepNamed } from './catalogue.ts'
 import { EHR_REACTIONS } from '../choreography/ehr-reactions.ts'
 import { PHARMACY_REACTIONS } from '../choreography/pharmacy-reactions.ts'
 import { compensationFor, compensationPlanFor, FORWARD_STEPS } from '../orchestration/sequence.ts'
@@ -49,6 +50,17 @@ describe('the seven steps are named units, in English, declared once', () => {
     for (const step of ALL) {
       expect(STEP_NAMES as readonly StepName[]).toContain(step.name)
     }
+  })
+
+  it('has a catalogue that holds every one of them, by identity', () => {
+    // O catálogo é o que permite a quem tem só o NOME na mão — por exemplo
+    // depois de ler uma linha do log de saga — chegar ao `service` e ao `kind`
+    // declarados pelo passo. `toBe` de novo: se ele guardasse cópias, a medição
+    // de `benchmark/saga-debuggability/` contaria donos de outros objetos.
+    expect(catalogueOfSteps()).toEqual(ALL)
+    for (const step of ALL) expect(stepNamed(step.name)).toBe(step)
+    expect(serviceOf('ConfirmDispensation')).toBe('pharmacy')
+    expect(serviceOf('MarkPrescriptionUnfulfilled')).toBe('ehr')
   })
 
   it('declares which service runs each one, and whether it undoes or does', () => {

@@ -51,12 +51,19 @@ const anchors = proseFiles.flatMap((file) => extractAnchors(file.file, file.mark
  * SEM âncora passa intacto, e a mitigação é de redação, não de ferramenta.
  */
 const ANCHORS_BY_FILE: Readonly<Record<string, number>> = {
-  'README.md': 16,
+  'README.md': 26,
   'benchmark/patient-history/README.md': 12,
+  'benchmark/saga-debuggability/README.md': 25,
+  // O ADR-002 é o arquivo mais denso em número do repositório, e isso é a
+  // §6.6 funcionando: ele constrange a própria FORMA — toda afirmação
+  // numérica resolve no artefato — e nunca o número.
+  'docs/adr-002-orquestracao-ou-coreografia.md': 49,
   'docs/arquitetura/index.md': 0,
   'docs/arquitetura/01-visualizacao-de-negocio.md': 0,
   'docs/arquitetura/02-condutores-arquiteturais.md': 0,
-  'docs/arquitetura/03-estilo-arquitetural.md': 0,
+  // O passo 3 fechou na Fase 2 e passou a publicar a comparação medida entre
+  // as duas variantes. Quatro números, quatro âncoras.
+  'docs/arquitetura/03-estilo-arquitetural.md': 4,
   'docs/arquitetura/04-plataforma-tecnologica.md': 0,
   'docs/arquitetura/05-visualizacao-logica.md': 0,
   'docs/arquitetura/07-persistencia.md': 0,
@@ -64,8 +71,8 @@ const ANCHORS_BY_FILE: Readonly<Record<string, number>> = {
 
 describe('the local artefacts are part of the anchor root', () => {
   it('knows the benchmarks by a literal list', () => {
-    expect([...LOCAL_RESULTS]).toEqual(['patient-history'])
-    expect(Object.keys(results)).toEqual(['patient-history'])
+    expect([...LOCAL_RESULTS]).toEqual(['patient-history', 'saga-debuggability'])
+    expect(Object.keys(results)).toEqual(['patient-history', 'saga-debuggability'])
   })
 
   it('resolves an anchor into the local artefact, not only into the traceability file', () => {

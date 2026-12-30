@@ -15,11 +15,11 @@ com o sistema inteiro à vista.
 |---|---|---|---|
 | 1 | Visualização de negócio | **Pronto** | 0 |
 | 2 | Condutores arquiteturais | **Pronto** | 0 |
-| 3 | Estilo arquitetural | **REABERTO na Fase 2.** As duas variantes de SAGA existem e rodam; o passo fecha quando a comparação entre elas estiver MEDIDA, junto com o ADR-002 | 0 |
+| 3 | Estilo arquitetural | **Pronto** — reaberto e fechado na Fase 2, com a comparação entre as duas variantes medida e o ADR-002 publicado | 0, 2 |
 | 4 | Plataforma tecnológica | **Pronto** | 0 |
-| 5 | Visualização lógica | **REABERTO na Fase 2.** Um terceiro processo existe — o mediador — e um pacote novo, `packages/saga`, carrega os passos e as duas fiações. O passo é reescrito junto com o ADR-002, e reabre de novo na Fase 4 | 1 |
+| 5 | Visualização lógica | **Pronto** — reescrito na Fase 2 com o mediador e `packages/saga`; reabre de novo na Fase 4 | 1, 2 |
 | 6 | Topologia física | Não escrito | 3 |
-| 7 | Persistência | **REABERTO na Fase 2.** O schema `saga` e o `saga_log` dos três schemas nasceram aqui; o passo é reescrito junto com o ADR-002, e reabre de novo na Fase 4 | 1 |
+| 7 | Persistência | **Pronto** — reescrito na Fase 2 com o schema `saga` e o `saga_log` dos três schemas; reabre de novo na Fase 4 | 1, 2 |
 | 8 | Apresentação | Não escrito | 5 |
 | 9 | Segurança | Não escrito | 3 |
 | 10 | Interoperabilidade | Não escrito | 3 |

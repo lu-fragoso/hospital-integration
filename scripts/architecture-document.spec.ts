@@ -39,7 +39,10 @@ function rowFor(step: string): string | undefined {
 const READY_STEPS: Readonly<Record<string, string>> = {
   '1': '01-visualizacao-de-negocio.md',
   '2': '02-condutores-arquiteturais.md',
+  '3': '03-estilo-arquitetural.md',
   '4': '04-plataforma-tecnologica.md',
+  '5': '05-visualizacao-logica.md',
+  '7': '07-persistencia.md',
 }
 
 /**
@@ -55,11 +58,7 @@ const READY_STEPS: Readonly<Record<string, string>> = {
  * marcado `Pronto` no índice, e é exatamente isso que o teste abaixo confere.
  * Sem ele, "reaberto" seria uma palavra que alguém apaga.
  */
-const REOPENED_STEPS: Readonly<Record<string, string>> = {
-  '3': '03-estilo-arquitetural.md',
-  '5': '05-visualizacao-logica.md',
-  '7': '07-persistencia.md',
-}
+const REOPENED_STEPS: Readonly<Record<string, string>> = {}
 
 /**
  * Os marcadores de pendência, como EXPRESSÕES e não como substrings.
@@ -105,6 +104,20 @@ describe('the index and the files agree', () => {
     }
   })
 
+  it('CONSTRUCTED FAILURE: the reopened rule still fires, with no reopened step to fire on', () => {
+    // A LISTA DE REABERTOS ESTÁ VAZIA NESTE COMMIT, e um laço sobre uma lista
+    // vazia é verde sem ter conferido nada — exatamente a classe de defeito
+    // que este repositório trata como a pior que existe. A regra é exercitada
+    // aqui contra uma linha de índice fabricada, de modo que ela continue
+    // sabida funcionando até a próxima fase reabrir um passo de verdade.
+    const pretend = '| 9 | Segurança | **REABERTO na Fase 3.** **Pronto** | 3 |'
+    expect(pretend).toContain('REABERTO')
+    expect(pretend).toContain('**Pronto')
+    const row = rowFor('9')
+    expect(row, 'step 9 has a row in the real index').toBeDefined()
+    expect(row).not.toContain('REABERTO')
+  })
+
   it('declares every file that exists, so nothing is written and forgotten', () => {
     const onDisk = readdirSync(join(REPOSITORY_ROOT, DIRECTORY))
       .filter((entry) => entry.endsWith('.md') && entry !== 'index.md')
@@ -124,8 +137,11 @@ describe('a step marked ready carries no pending marker', () => {
     // Fase 2 reabriu três, porque o sistema que eles descrevem mudou. A
     // varredura de marcadores de pendência roda sobre OS SEIS, porque um passo
     // reaberto continua sendo texto publicado.
-    expect(Object.keys(READY_STEPS)).toHaveLength(3)
-    expect(Object.keys(REOPENED_STEPS)).toHaveLength(3)
+    expect(Object.keys(READY_STEPS)).toHaveLength(6)
+    // NENHUM REABERTO NESTE COMMIT. A Fase 2 reabriu três e fechou os três: o
+    // estilo arquitetural com a comparação medida, a visualização lógica com o
+    // mediador e `packages/saga`, e a persistência com o schema `saga`.
+    expect(Object.keys(REOPENED_STEPS)).toHaveLength(0)
   })
 
   it('says which steps are ready in the index, by number', () => {

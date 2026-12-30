@@ -1,0 +1,604 @@
+{
+  "$comment": [
+    "A DEPURABILIDADE DAS DUAS VARIANTES, medida. Gerado por",
+    "benchmark/saga-debuggability/run.ts; nao edite a mao.",
+    "",
+    "Todo numero daqui sai de tres processos de verdade, de um Postgres de",
+    "verdade e de um RabbitMQ de verdade, sobre UMA execucao falha de cada",
+    "variante: o ultimo passo nunca chega e a cadeia C3, C2, C1 roda de",
+    "tras para a frente.",
+    "",
+    "servicesChangedToAddStep NAO e estimado: ele sai de git apply",
+    "--numstat sobre os dois patches versionados em fifth-step/, e o",
+    "gerador confere que os dois ainda se aplicam a este commit.",
+    "",
+    "Nenhum relogio entra neste arquivo. O que entra do log e passo,",
+    "natureza, tentativa, desfecho e motivo."
+  ],
+  "question": "when the saga fails in the middle, which of the two can be debugged? Counted in artefacts, connections and edges, never in adjectives",
+  "matrix": {
+    "scenarios": 10,
+    "failurePoints": 4,
+    "variants": 2,
+    "happyPaths": 2,
+    "scenariosWithANegativeControl": 8,
+    "compensationsDeclared": 3
+  },
+  "failedSaga": {
+    "scenario": "S4",
+    "failureAt": "S4",
+    "cause": "injected",
+    "howItWasCaused": "an explicit fault plan keyed by saga id made MarkPrescriptionFulfilled UNAVAILABLE on all 3 attempts, at the transport boundary: never by a stand-in, never by chance",
+    "compensationsThatRan": [
+      "CancelDispensation",
+      "ReleaseReservation",
+      "MarkPrescriptionUnfulfilled"
+    ],
+    "shelfBefore": {
+      "quantity": 40,
+      "reserved": 0
+    },
+    "shelfAfter": {
+      "quantity": 40,
+      "reserved": 0
+    }
+  },
+  "variants": {
+    "orchestration": {
+      "sagaId": "SAGA-O-00001",
+      "stepsToTrace": 1,
+      "servicesToInspect": 1,
+      "correlationLookups": 1,
+      "edges": {
+        "whoKnowsWhom": 7,
+        "directedServicePairs": [
+          "orchestrator -> ehr",
+          "orchestrator -> pharmacy"
+        ],
+        "componentsHoldingTheWiring": 1
+      },
+      "servicesChangedToAddStep": 2,
+      "artefactsRead": [
+        "saga.saga_log"
+      ],
+      "entriesTotal": 19,
+      "entriesInLargestArtefact": 19,
+      "artefactHoldingTheRootCause": "saga.saga_log",
+      "rootCause": "MarkPrescriptionFulfilled could not be delivered to the EHR: HTTP 503: MarkPrescriptionFulfilled of SAGA-O-00001 was made UNAVAILABLE at the HTTP boundary on attempt 1, by the fault plan registered for that saga. This is what the network failing looks like to the caller: the command never reached the service.",
+      "concludedWrittenBy": "orchestrator",
+      "trace": [
+        {
+          "artefact": "saga.saga_log",
+          "step": "CreatePrescription",
+          "kind": "forward",
+          "attempt": 1,
+          "outcome": "started"
+        },
+        {
+          "artefact": "saga.saga_log",
+          "step": "CreatePrescription",
+          "kind": "forward",
+          "attempt": 1,
+          "outcome": "completed"
+        },
+        {
+          "artefact": "saga.saga_log",
+          "step": "ReserveStock",
+          "kind": "forward",
+          "attempt": 1,
+          "outcome": "started"
+        },
+        {
+          "artefact": "saga.saga_log",
+          "step": "ReserveStock",
+          "kind": "forward",
+          "attempt": 1,
+          "outcome": "completed"
+        },
+        {
+          "artefact": "saga.saga_log",
+          "step": "ConfirmDispensation",
+          "kind": "forward",
+          "attempt": 1,
+          "outcome": "started"
+        },
+        {
+          "artefact": "saga.saga_log",
+          "step": "ConfirmDispensation",
+          "kind": "forward",
+          "attempt": 1,
+          "outcome": "completed"
+        },
+        {
+          "artefact": "saga.saga_log",
+          "step": "MarkPrescriptionFulfilled",
+          "kind": "forward",
+          "attempt": 1,
+          "outcome": "started"
+        },
+        {
+          "artefact": "saga.saga_log",
+          "step": "MarkPrescriptionFulfilled",
+          "kind": "forward",
+          "attempt": 1,
+          "outcome": "failed"
+        },
+        {
+          "artefact": "saga.saga_log",
+          "step": "MarkPrescriptionFulfilled",
+          "kind": "forward",
+          "attempt": 2,
+          "outcome": "started"
+        },
+        {
+          "artefact": "saga.saga_log",
+          "step": "MarkPrescriptionFulfilled",
+          "kind": "forward",
+          "attempt": 2,
+          "outcome": "failed"
+        },
+        {
+          "artefact": "saga.saga_log",
+          "step": "MarkPrescriptionFulfilled",
+          "kind": "forward",
+          "attempt": 3,
+          "outcome": "started"
+        },
+        {
+          "artefact": "saga.saga_log",
+          "step": "MarkPrescriptionFulfilled",
+          "kind": "forward",
+          "attempt": 3,
+          "outcome": "failed"
+        },
+        {
+          "artefact": "saga.saga_log",
+          "step": "CancelDispensation",
+          "kind": "compensation",
+          "attempt": 1,
+          "outcome": "started"
+        },
+        {
+          "artefact": "saga.saga_log",
+          "step": "CancelDispensation",
+          "kind": "compensation",
+          "attempt": 1,
+          "outcome": "completed"
+        },
+        {
+          "artefact": "saga.saga_log",
+          "step": "ReleaseReservation",
+          "kind": "compensation",
+          "attempt": 1,
+          "outcome": "started"
+        },
+        {
+          "artefact": "saga.saga_log",
+          "step": "ReleaseReservation",
+          "kind": "compensation",
+          "attempt": 1,
+          "outcome": "completed"
+        },
+        {
+          "artefact": "saga.saga_log",
+          "step": "MarkPrescriptionUnfulfilled",
+          "kind": "compensation",
+          "attempt": 1,
+          "outcome": "started"
+        },
+        {
+          "artefact": "saga.saga_log",
+          "step": "MarkPrescriptionUnfulfilled",
+          "kind": "compensation",
+          "attempt": 1,
+          "outcome": "completed"
+        },
+        {
+          "artefact": "saga.saga_log",
+          "step": "MarkPrescriptionUnfulfilled",
+          "kind": "compensation",
+          "attempt": 1,
+          "outcome": "concluded"
+        }
+      ],
+      "fifthStep": {
+        "servicesChangedToAddStep": 2,
+        "servicesChanged": [
+          "ehr",
+          "orchestrator"
+        ],
+        "workspacesChanged": [
+          "apps/ehr",
+          "apps/orchestrator",
+          "packages/contracts",
+          "packages/persistence",
+          "packages/saga"
+        ],
+        "filesChanged": 15,
+        "linesAdded": 348,
+        "linesRemoved": 3,
+        "existingWiringRewired": [
+          "apps/ehr/src/service.ts",
+          "packages/contracts/src/events.ts",
+          "packages/saga/orchestration/sequence.ts"
+        ],
+        "files": [
+          {
+            "path": "apps/ehr/src/coverage-authorisation.ts",
+            "added": 127,
+            "removed": 0
+          },
+          {
+            "path": "apps/ehr/src/database.ts",
+            "added": 9,
+            "removed": 0
+          },
+          {
+            "path": "apps/ehr/src/http-server.ts",
+            "added": 38,
+            "removed": 0
+          },
+          {
+            "path": "apps/ehr/src/saga-port.ts",
+            "added": 24,
+            "removed": 1
+          },
+          {
+            "path": "apps/ehr/src/service.ts",
+            "added": 10,
+            "removed": 2
+          },
+          {
+            "path": "apps/orchestrator/src/remote-ports.ts",
+            "added": 21,
+            "removed": 0
+          },
+          {
+            "path": "packages/contracts/src/events.ts",
+            "added": 36,
+            "removed": 0
+          },
+          {
+            "path": "packages/persistence/migrations/013-ehr-coverage-authorisation.sql",
+            "added": 17,
+            "removed": 0
+          },
+          {
+            "path": "packages/saga/context.ts",
+            "added": 4,
+            "removed": 0
+          },
+          {
+            "path": "packages/saga/index.ts",
+            "added": 2,
+            "removed": 0
+          },
+          {
+            "path": "packages/saga/orchestration/sequence.ts",
+            "added": 4,
+            "removed": 0
+          },
+          {
+            "path": "packages/saga/ports.ts",
+            "added": 10,
+            "removed": 0
+          },
+          {
+            "path": "packages/saga/steps/authorise-coverage.ts",
+            "added": 21,
+            "removed": 0
+          },
+          {
+            "path": "packages/saga/steps/catalogue.ts",
+            "added": 4,
+            "removed": 0
+          },
+          {
+            "path": "packages/saga/steps/revoke-coverage-authorisation.ts",
+            "added": 21,
+            "removed": 0
+          }
+        ]
+      },
+      "servicesThatMustBeUpToStart": 3
+    },
+    "choreography": {
+      "sagaId": "SAGA-00003",
+      "stepsToTrace": 2,
+      "servicesToInspect": 2,
+      "correlationLookups": 2,
+      "edges": {
+        "whoKnowsWhom": 8,
+        "directedServicePairs": [
+          "ehr -> pharmacy",
+          "pharmacy -> ehr",
+          "pharmacy -> pharmacy"
+        ],
+        "componentsHoldingTheWiring": 2
+      },
+      "servicesChangedToAddStep": 3,
+      "artefactsRead": [
+        "ehr.saga_log",
+        "pharmacy.saga_log"
+      ],
+      "entriesTotal": 17,
+      "entriesInLargestArtefact": 9,
+      "artefactHoldingTheRootCause": "ehr.saga_log",
+      "rootCause": "MarkPrescriptionFulfilled of SAGA-00003 was made UNAVAILABLE at the AMQP boundary on attempt 1, by the fault plan registered for that saga. This is what the network failing looks like to the caller: the command never reached the service.",
+      "concludedWrittenBy": null,
+      "trace": [
+        {
+          "artefact": "ehr.saga_log",
+          "step": "CreatePrescription",
+          "kind": "forward",
+          "attempt": 1,
+          "outcome": "completed"
+        },
+        {
+          "artefact": "ehr.saga_log",
+          "step": "MarkPrescriptionFulfilled",
+          "kind": "forward",
+          "attempt": 1,
+          "outcome": "started"
+        },
+        {
+          "artefact": "ehr.saga_log",
+          "step": "MarkPrescriptionFulfilled",
+          "kind": "forward",
+          "attempt": 1,
+          "outcome": "failed"
+        },
+        {
+          "artefact": "ehr.saga_log",
+          "step": "MarkPrescriptionFulfilled",
+          "kind": "forward",
+          "attempt": 2,
+          "outcome": "started"
+        },
+        {
+          "artefact": "ehr.saga_log",
+          "step": "MarkPrescriptionFulfilled",
+          "kind": "forward",
+          "attempt": 2,
+          "outcome": "failed"
+        },
+        {
+          "artefact": "ehr.saga_log",
+          "step": "MarkPrescriptionFulfilled",
+          "kind": "forward",
+          "attempt": 3,
+          "outcome": "started"
+        },
+        {
+          "artefact": "ehr.saga_log",
+          "step": "MarkPrescriptionFulfilled",
+          "kind": "forward",
+          "attempt": 3,
+          "outcome": "failed"
+        },
+        {
+          "artefact": "ehr.saga_log",
+          "step": "MarkPrescriptionUnfulfilled",
+          "kind": "compensation",
+          "attempt": 1,
+          "outcome": "started"
+        },
+        {
+          "artefact": "ehr.saga_log",
+          "step": "MarkPrescriptionUnfulfilled",
+          "kind": "compensation",
+          "attempt": 1,
+          "outcome": "completed"
+        },
+        {
+          "artefact": "pharmacy.saga_log",
+          "step": "ReserveStock",
+          "kind": "forward",
+          "attempt": 1,
+          "outcome": "started"
+        },
+        {
+          "artefact": "pharmacy.saga_log",
+          "step": "ReserveStock",
+          "kind": "forward",
+          "attempt": 1,
+          "outcome": "completed"
+        },
+        {
+          "artefact": "pharmacy.saga_log",
+          "step": "ConfirmDispensation",
+          "kind": "forward",
+          "attempt": 1,
+          "outcome": "started"
+        },
+        {
+          "artefact": "pharmacy.saga_log",
+          "step": "ConfirmDispensation",
+          "kind": "forward",
+          "attempt": 1,
+          "outcome": "completed"
+        },
+        {
+          "artefact": "pharmacy.saga_log",
+          "step": "CancelDispensation",
+          "kind": "compensation",
+          "attempt": 1,
+          "outcome": "started"
+        },
+        {
+          "artefact": "pharmacy.saga_log",
+          "step": "CancelDispensation",
+          "kind": "compensation",
+          "attempt": 1,
+          "outcome": "completed"
+        },
+        {
+          "artefact": "pharmacy.saga_log",
+          "step": "ReleaseReservation",
+          "kind": "compensation",
+          "attempt": 1,
+          "outcome": "started"
+        },
+        {
+          "artefact": "pharmacy.saga_log",
+          "step": "ReleaseReservation",
+          "kind": "compensation",
+          "attempt": 1,
+          "outcome": "completed"
+        }
+      ],
+      "fifthStep": {
+        "servicesChangedToAddStep": 3,
+        "servicesChanged": [
+          "ehr",
+          "orchestrator",
+          "pharmacy"
+        ],
+        "workspacesChanged": [
+          "apps/ehr",
+          "apps/orchestrator",
+          "packages/contracts",
+          "packages/persistence",
+          "packages/saga"
+        ],
+        "filesChanged": 17,
+        "linesAdded": 449,
+        "linesRemoved": 10,
+        "existingWiringRewired": [
+          "apps/ehr/src/service.ts",
+          "packages/contracts/src/events.ts",
+          "packages/saga/choreography/ehr-reactions.ts",
+          "packages/saga/choreography/pharmacy-reactions.ts"
+        ],
+        "files": [
+          {
+            "path": "apps/ehr/src/coverage-authorisation.ts",
+            "added": 127,
+            "removed": 0
+          },
+          {
+            "path": "apps/ehr/src/database.ts",
+            "added": 9,
+            "removed": 0
+          },
+          {
+            "path": "apps/ehr/src/http-server.ts",
+            "added": 38,
+            "removed": 0
+          },
+          {
+            "path": "apps/ehr/src/saga-port.ts",
+            "added": 24,
+            "removed": 1
+          },
+          {
+            "path": "apps/ehr/src/service.ts",
+            "added": 10,
+            "removed": 2
+          },
+          {
+            "path": "apps/orchestrator/src/remote-ports.ts",
+            "added": 21,
+            "removed": 0
+          },
+          {
+            "path": "packages/contracts/index.ts",
+            "added": 6,
+            "removed": 0
+          },
+          {
+            "path": "packages/contracts/src/events.ts",
+            "added": 59,
+            "removed": 0
+          },
+          {
+            "path": "packages/persistence/migrations/013-ehr-coverage-authorisation.sql",
+            "added": 17,
+            "removed": 0
+          },
+          {
+            "path": "packages/saga/choreography/ehr-reactions.ts",
+            "added": 43,
+            "removed": 0
+          },
+          {
+            "path": "packages/saga/choreography/pharmacy-reactions.ts",
+            "added": 33,
+            "removed": 7
+          },
+          {
+            "path": "packages/saga/context.ts",
+            "added": 4,
+            "removed": 0
+          },
+          {
+            "path": "packages/saga/index.ts",
+            "added": 2,
+            "removed": 0
+          },
+          {
+            "path": "packages/saga/ports.ts",
+            "added": 10,
+            "removed": 0
+          },
+          {
+            "path": "packages/saga/steps/authorise-coverage.ts",
+            "added": 21,
+            "removed": 0
+          },
+          {
+            "path": "packages/saga/steps/catalogue.ts",
+            "added": 4,
+            "removed": 0
+          },
+          {
+            "path": "packages/saga/steps/revoke-coverage-authorisation.ts",
+            "added": 21,
+            "removed": 0
+          }
+        ]
+      },
+      "servicesThatMustBeUpToStart": 1
+    }
+  },
+  "executionCoupling": {
+    "describedAs": "the same prescription, started with the pharmacy process killed",
+    "orchestration": {
+      "accepted": true,
+      "conclusion": "compensated",
+      "failedStep": "ReserveStock"
+    },
+    "choreography": {
+      "accepted": true,
+      "status": "pending"
+    },
+    "whatItCosts": "the choreographed saga is accepted and waits; the orchestrated one is answered, and the answer is that it compensated. Nothing was lost either way; what differs is whether the prescription survives the pharmacy being down"
+  },
+  "readingTheLog": {
+    "domainRefusalLeaves": 1,
+    "injectedFaultLeaves": 3,
+    "whyTheyDiffer": "a domain refusal is not retried, because the world does not change between one attempt and the next; a transport fault is retried MAXIMUM_ATTEMPTS times. The two cannot be confused by reading the log"
+  },
+  "fifthStep": {
+    "step": "AuthoriseCoverage, undone by RevokeCoverageAuthorisation",
+    "insertedBetween": "ReserveStock and ConfirmDispensation",
+    "whyInTheMiddle": "a step appended at the end forces no existing step to change in either variant, and the question of section 7.2 is precisely what the neighbour needs to know",
+    "verification": "both branches compile (tsc --noEmit); neither passes the suite, because matrix.spec.ts pins the four steps by name: the matrix is a specification, and a fifth step is a change to the contract of the saga"
+  },
+  "comparison": {
+    "orchestrationCostsLess": [
+      "stepsToTrace",
+      "servicesToInspect",
+      "correlationLookups",
+      "edges.whoKnowsWhom",
+      "edges.componentsHoldingTheWiring",
+      "servicesChangedToAddStep",
+      "fifthStep.filesChanged",
+      "fifthStep.existingWiringRewired"
+    ],
+    "choreographyCostsLess": [
+      "servicesThatMustBeUpToStart"
+    ],
+    "indistinguishable": []
+  }
+}

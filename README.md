@@ -293,26 +293,34 @@ na linha dele — há um guarda que a recusa, em `docs/traceability.json`, campo
 | **Injeção de falha no limite de transporte** — interceptor gRPC, gancho do servidor JSON e middleware do consumidor AMQP | **Construído** |
 | **Log de saga persistido**, nos três schemas, escrito por quem executa o passo | **Construído** |
 | **Dead-letter queue** para a compensação que falha, com `compensation_failed` no log | **Construído** |
-| **A matriz completa de dez cenários de compensação** | **Parcial — os mecanismos estão exercitados; a matriz não** |
-| **`benchmark/saga-debuggability/`** — a comparação da §7.2 como número | **Ainda não medido** |
-| **ADR-002 — orquestração ou coreografia** | Ainda não escrito |
+| **A matriz completa de dez cenários de compensação**, cada um com as três asserções | **Construído** |
+| **Idempotência por reentrega, independência de ordem e concorrência pela última unidade** | **Construído** |
+| **`benchmark/saga-debuggability/`** — a comparação da §7.2 como número | **Construído** |
+| **ADR-002 — orquestração ou coreografia**, com os números ancorados | **Construído** |
 | **CQRS e modelo de leitura** | **Planejado — Fase 4** |
 | Laboratório, Gateway | Ainda não implementado |
 | Autenticação, RBAC, TLS, auditoria de leitura | Ainda não implementado |
 | Micro frontends | Ainda não implementado |
 | Medição de latência própria | Ainda não implementado |
 
-**O que "parcial" significa aqui, por extenso.** A máquina está de pé e
-exercitada: os sete passos existem como unidades nomeadas reusadas pelas duas
-variantes, a compensação executa contra broker e banco reais, a falha é
-injetada no limite de transporte por um plano explícito chaveado por `sagaId`,
-e uma compensação que esgota as tentativas vai para a dead-letter exchange. O
-que **não** existe ainda é a **matriz completa** que o plano exige — quatro
-pontos de falha × duas variantes mais os dois caminhos felizes, cada cenário
-com as três asserções obrigatórias — nem a medição de depurabilidade, nem o
-ADR. Os cenários que existem hoje estão em `packages/saga/compensation/` e são
-**prova de mecanismo**, declarada como tal no topo do arquivo: eles mostram que
-cada peça funciona, não que a matriz foi percorrida.
+**A matriz, por extenso.** Quatro pontos de falha × duas variantes mais os
+dois caminhos felizes = `10` <!-- hi:results[saga-debuggability].matrix.scenarios --> cenários, em
+`packages/saga/compensation/matrix.spec.ts`, contra três processos, um RabbitMQ
+e um Postgres de verdade. Os `8` <!-- hi:results[saga-debuggability].matrix.scenariosWithANegativeControl -->
+que falham carregam, cada um, as **três** asserções do plano: o passo
+compensado executou, lido do log de saga no banco; o valor literal voltou à
+prateleira, nunca uma desigualdade; e o **controle negativo** terminou em
+sucesso. A terceira é a que faz as outras duas significarem alguma coisa — um
+teste de compensação sem controle negativo passa igualmente contra um sistema
+que está simplesmente quebrado —, e a suíte falha dizendo "the control of X
+measures nothing" se os dois ramos terminarem no mesmo estado.
+
+**E o que o controle negativo é, em cada caso.** Para os cenários injetados
+(S3 e S4) é o mesmo pedido, com o mesmo plano de falha registrado, num processo
+subido **sem** `HOSPITAL_FAULT_INJECTION`: uma variável de ambiente é a única
+diferença. Para os cenários de domínio (S1 e S2) não há injeção para desligar,
+e a variável é o **fato**: o paciente deixa de ser alérgico, a demanda passa a
+caber na prateleira. Um controle que não move variável nenhuma não isola nada.
 
 **E a compensação que falha não se resolve sozinha.** Quando uma compensação
 esgota as tentativas pinadas, a mensagem vai para a dead-letter exchange, o log
@@ -349,7 +357,7 @@ dizem **Construído** não são promessa disfarçada de progresso.
 
 As duas variantes de SAGA — **coreografia** e **orquestração** — estão implementadas, sobre os MESMOS sete passos: a única diferença entre elas é quem decide a ordem. Há uma eficiência deliberada nisso: coreografia é o padrão **Broker** e orquestração é o padrão **Mediator**, do Capítulo 6 do livro da disciplina. Uma implementação demonstra dois conteúdos da ementa.
 
-<!-- traceability:saga.variant-comparison --> A comparação entre elas não é sobre elegância. É a pergunta que se enfrenta em produção: **quando a saga falha no meio, qual das duas você consegue depurar?** A métrica é contagem — passos para rastrear uma saga falha, e quem precisa conhecer quem — e ela está **ainda não medido**: o artefato é `benchmark/saga-debuggability/results.json` e ele não existe neste commit. O que existe é a superfície que ele vai contar: o log da orquestração sai de uma conexão, com um role; o da coreografia sai de duas, porque ele é partido entre dois schemas que nenhum role alcança ao mesmo tempo.
+<!-- traceability:saga.variant-comparison --> A comparação entre elas não é sobre elegância. É a pergunta que se enfrenta em produção: **quando a saga falha no meio, qual das duas você consegue depurar?** A métrica é contagem, está em `benchmark/saga-debuggability/results.json` e sai de uma execução falha de cada variante: reconstruir a saga custa `1` <!-- hi:results[saga-debuggability].variants.orchestration.stepsToTrace --> artefato na orquestração contra `2` <!-- hi:results[saga-debuggability].variants.choreography.stepsToTrace --> na coreografia, e `1` <!-- hi:results[saga-debuggability].variants.orchestration.correlationLookups --> busca por `saga_id` contra `2` <!-- hi:results[saga-debuggability].variants.choreography.correlationLookups -->. Inserir um quinto passo no meio da saga mexe em `2` <!-- hi:results[saga-debuggability].variants.orchestration.servicesChangedToAddStep --> serviços contra `3` <!-- hi:results[saga-debuggability].variants.choreography.servicesChangedToAddStep --> — e o terceiro é a Farmácia, que não tem nada a ver com o passo novo. A coreografia ganha a linha que o plano previa: `1` <!-- hi:results[saga-debuggability].variants.choreography.servicesThatMustBeUpToStart --> processo precisa estar de pé para a saga começar, contra `3` <!-- hi:results[saga-debuggability].variants.orchestration.servicesThatMustBeUpToStart -->. A decisão, a hipótese que caiu e as cinco limitações estão em [`docs/adr-002-orquestracao-ou-coreografia.md`](docs/adr-002-orquestracao-ou-coreografia.md).
 
 ### A sequência problema → solução
 
@@ -558,7 +566,7 @@ pequeno e fechado. Cada marco abaixo é **entregável sozinho**.
 | Marco | Entrega | Estado |
 |---|---|---|
 | **1 · Fundação** | Monorepo, persistência com roles imposta, contratos do núcleo, documento passos 1–4, CI | **Entregue — tag `m1`** |
-| **2 · Núcleo transacional** | EHR + Farmácia + SAGA nas duas variantes | **Parcial — os serviços, o caminho feliz e a SAGA nas duas variantes existem; a matriz de dez cenários, a medição de depurabilidade e o ADR não.** Sem tag: o marco fecha quando a evidência existir |
+| **2 · Núcleo transacional · MVP** | EHR + Farmácia + SAGA nas duas variantes, a matriz de compensação, a DLQ e a medição de depurabilidade | **Entregue — tag `m2`** |
 | **3 · Integração** | Laboratório + os 4 estilos aplicados + Gateway com autenticação | Não iniciado |
 | **4 · Leitura e apresentação** | CQRS + micro frontends + trilha de auditoria de leitura | Não iniciado |
 | **5 · Documento completo** | Passos 11–13 e fechamento | Não iniciado |
@@ -579,8 +587,9 @@ pequeno e fechado. Cada marco abaixo é **entregável sozinho**.
 - [x] **M2** — SAGA de prescrição em coreografia e em orquestração, sobre os mesmos sete passos
 - [x] **M2** — Injeção de falha no limite de transporte, por plano explícito chaveado por `sagaId`
 - [x] **M2** — Dead-letter queue para a compensação que falha, com a saga não concluída
-- [ ] **M2** — A matriz de dez cenários de compensação, com as três asserções em cada um
-- [ ] **M2** — `benchmark/saga-debuggability/` e o ADR-002 com os números ancorados
+- [x] **M2** — A matriz de dez cenários de compensação, com as três asserções em cada um
+- [x] **M2** — Idempotência por reentrega explícita, independência de ordem e concorrência pela última unidade
+- [x] **M2** — `benchmark/saga-debuggability/` e o ADR-002 com os números ancorados
 - [ ] **M3** — Laboratório, os 4 estilos aplicados, Gateway com OAuth 2.0 / JWT
 - [ ] **M4** — CQRS, RBAC por recurso, trilha de auditoria de leitura, micro frontends
 - [ ] **M5** — Documento de arquitetura passos 11 a 13
@@ -595,7 +604,7 @@ antes da fase que o resolveria.
 |---|---|
 | **Autenticação e autorização** | **Em aberto.** Foi adiada do `api-styles-lab` **e** do `micro-frontends-4-ways` para cá, e aqui ela é da Fase 3. Enquanto esta fase não existir, **autenticação não existe em lugar nenhum do portfólio** |
 | **Estado compartilhado entre micro frontends** | **Em aberto.** É o item que a §5.7 do lab irmão adiou para cá; chega na Fase 5 |
-| Latência medida neste repositório | Em aberto. É o único caminho para a palavra "latência" entrar numa justificativa daqui |
+| Latência medida neste repositório | <!-- traceability:measurement.latency --> Em aberto, e **ainda não medido**: é o único caminho para a palavra "latência" entrar numa justificativa daqui, e o artefato que a sustentaria seria `benchmark/latency/results.json`, amostrado e declaradamente fora do guarda de `git diff` |
 | **DLQ para mensagem envenenada** | **Construída na Fase 2.** As filas dos dois serviços são declaradas com `x-dead-letter-exchange`, e uma compensação que esgota as tentativas pinadas é recusada sem requeue — o BROKER a roteia para a DLQ. O que continua em aberto é o outro lado: **nada consome a DLQ**, e tirar uma mensagem de lá é trabalho humano |
 | **Agendador que aciona o relay** | Em aberto. O `pump` é chamado, nunca agendado. Em produção viria de um agendador ou de um consumidor permanente; aqui não há daemon, e um temporizador no container faria a saída colada acima depender de relógio |
 | Separação física dos bancos | Modelada no passo 6, com gatilho nomeado. Construída: não |

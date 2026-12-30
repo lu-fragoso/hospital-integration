@@ -1,10 +1,10 @@
 # Passo 5 — Visualização lógica
 
-> **REABERTO NA FASE 2.** Um terceiro processo entrou — `apps/orchestrator`, o
-> mediador, que é o único componente que conhece a sequência dos passos — e um
-> pacote novo, `packages/saga`, carrega os sete passos e as duas fiações deles.
-> O texto abaixo descreve o sistema de dois serviços da Fase 1 e é reescrito
-> junto com o ADR-002. Ele reabre de novo na Fase 4, com o modelo de leitura.
+> **REESCRITO E FECHADO NA FASE 2.** Um terceiro processo entrou —
+> `apps/orchestrator`, o mediador — e um pacote novo, `packages/saga`, carrega
+> os sete passos e as duas fiações deles. Os dois estão descritos abaixo, na
+> seção "O que a Fase 2 acrescentou". O passo reabre de novo na Fase 4, com o
+> modelo de leitura.
 
 **Situação: pronto — reabre na Fase 4.** O que está descrito aqui são os
 componentes que **existem neste commit** e como eles se ligam. O modelo de
@@ -154,3 +154,40 @@ framework passa a ter conteúdo.
 - **A topologia física** — quem roda em qual nó. É o passo 6, Fase 3.
 - **A segurança** — autenticação, RBAC, TLS, auditoria de leitura. Passo 9,
   Fase 3. Hoje não há autenticação em lugar nenhum, e o README diz isso.
+
+---
+
+## O que a Fase 2 acrescentou
+
+**Um terceiro processo: `apps/orchestrator`.** Ele é o mediador, e é o único
+componente do sistema que conhece a ordem dos quatro passos e o mapa das três
+compensações. Ele é um PROCESSO e não uma pasta dentro de um serviço: se
+morasse no Prontuário, o Prontuário seria o orquestrador por acidente de
+localização, e a comparação da §7.2 ficaria viciada antes de começar. Ele
+conecta ao banco como `saga_app`, no schema `saga`, e alcança o Prontuário por
+REST e a Farmácia por gRPC — as mesmas fronteiras que qualquer outro cliente
+atravessaria.
+
+**Um pacote novo: `packages/saga`.** Ele carrega:
+
+- `steps/` — os sete passos como unidades nomeadas, cada uma declarando quem a
+  executa e se ela faz ou desfaz. Os objetos são os MESMOS nas duas variantes;
+  a asserção que impede a duplicação é de identidade referencial, porque duas
+  cópias com o mesmo conteúdo passariam numa comparação de igualdade e seriam
+  exatamente a diferença que a medição mediria por engano;
+- `ports.ts` — o que um passo chama sem saber por onde. O mediador monta portas
+  remotas; cada serviço coreografado monta a sua local e **recusa** a do outro;
+- `orchestration/` — a sequência e o mediador. Nenhum serviço pode alcançar
+  este diretório, e isso é imposto por uma regra de `dependency-cruiser` de
+  ALCANÇABILIDADE, não por combinado;
+- `choreography/` — uma tabela de reações por serviço, cada uma com pares
+  `evento → passo` e nenhuma menção ao passo seguinte;
+- `fault-injection/` — o injetor que atua no limite de transporte, dirigido por
+  plano explícito chaveado pelo identificador da saga;
+- `log/` — a leitura e a escrita do log de saga.
+
+**O que isso muda no diagrama de componentes:** há agora quatro processos de
+aplicação no compose contando o mediador, e duas fiações possíveis sobre o
+mesmo conjunto de passos. A fiação escolhida é a orquestração; a outra
+permanece construída porque é metade da comparação. Ver
+[`docs/adr-002-orquestracao-ou-coreografia.md`](../adr-002-orquestracao-ou-coreografia.md).

@@ -141,6 +141,17 @@ jobs:
           yarn benchmark:patient-history
           git diff --exit-code benchmark/
 
+      # O MESMO PARA O ARTEFATO DA §7.2. Ele sobe os três processos, roda a
+      # saga que falha em S4 nas duas variantes e DERRUBA a Farmácia para
+      # medir o acoplamento de execução — e termina devolvendo o banco ao
+      # seed. `servicesChangedToAddStep` sai de `git apply --numstat` sobre os
+      # dois patches versionados, e o gerador recusa publicar se eles deixarem
+      # de se aplicar a este commit.
+      - name: the §7.2 artefact regenerates identically
+        run: |
+          yarn benchmark:saga-debuggability
+          git diff --exit-code benchmark/
+
       # A saída da evidência da §7.3 fica no log do CI, e não só na máquina de
       # quem escreveu o README. Se o `JOIN` um dia passar a rodar, este passo
       # continua verde e o teste fica vermelho — são duas coisas diferentes, e

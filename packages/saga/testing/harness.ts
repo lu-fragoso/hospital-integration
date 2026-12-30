@@ -16,6 +16,8 @@
 // alcança ao mesmo tempo — pela mesma recusa `42501` da §7.3. Essas duas
 // funções são a superfície que `benchmark/saga-debuggability/` vai medir.
 import { connectAs, type Environment } from '@hospital/persistence'
+import type { EventType } from '@hospital/contracts'
+import type { BrokerSession } from '@hospital/messaging'
 import type { SagaLogEntry } from '../log/saga-log.ts'
 import type { FaultPlanEntry } from '../fault-injection/plan.ts'
 import type { StartedSagaServices } from './services.ts'
@@ -46,12 +48,53 @@ interface PumpBody {
   readonly deadLettered: readonly string[]
 }
 
+/**
+ * O QUE UM PROCESSO MOVEU NUMA RODADA — e é esta lista que torna uma
+ * permutação de consumo OBSERVÁVEL.
+ *
+ * Sem ela, duas ordens de acionamento diferentes produzem a mesma lista de
+ * mensagens tratadas, porque a cadeia desta saga é linear: o que muda é QUANDO
+ * cada uma foi tratada, não em que ordem elas foram. O teste de independência
+ * de ordem precisa ver a diferença para poder afirmar que exercitou uma.
+ *
+ * Só entram as rodadas em que alguma coisa se moveu. Uma linha por acionamento
+ * vazio encheria o pino de ruído sem acrescentar fato nenhum.
+ */
+export interface DriveStep {
+  readonly drive: number
+  readonly service: ServiceName
+  readonly published: readonly string[]
+  readonly handled: readonly string[]
+}
+
 export interface SettleReport {
   readonly drives: number
   readonly published: readonly string[]
   readonly handled: readonly string[]
   readonly failed: readonly { readonly messageId: string; readonly reason: string }[]
   readonly deadLettered: readonly string[]
+  readonly trace: readonly DriveStep[]
+}
+
+/** Os três processos, pelo nome. Uma permutação deles é uma ORDEM DE CONSUMO. */
+export type ServiceName = 'ehr' | 'pharmacy' | 'orchestrator'
+
+export const DEFAULT_DRIVE_ORDER: readonly ServiceName[] = ['ehr', 'pharmacy', 'orchestrator']
+
+export interface SettleOptions {
+  readonly maximumDrives?: number
+  /**
+   * EM QUE ORDEM OS TRÊS SÃO ACIONADOS — e é por aqui que a independência de
+   * ordem da coreografia é exercitada.
+   *
+   * `QueueConsumer.drain()` puxa por `channel.get`, então quem decide qual
+   * fila é drenada antes é quem aciona o pump. Trocar a ordem dos endpoints
+   * troca o INTERLEAVING das entregas sem tocar em nada do sistema — e o
+   * estado final tem de ser o mesmo. A permutação é PINADA, nunca sorteada:
+   * uma ordem aleatória produziria uma suíte que às vezes exercita a troca e
+   * às vezes não.
+   */
+  readonly order?: readonly ServiceName[]
 }
 
 /**
@@ -65,20 +108,25 @@ export interface SettleReport {
  */
 export async function settle(
   services: StartedSagaServices,
-  maximumDrives = 24,
+  options: SettleOptions = {},
 ): Promise<SettleReport> {
+  const maximumDrives = options.maximumDrives ?? 24
+  const order = options.order ?? DEFAULT_DRIVE_ORDER
+  if (order.length !== DEFAULT_DRIVE_ORDER.length) {
+    throw new Error(
+      `a drive order must name all three processes and names ${order.length}. A permutation ` +
+        'that left one out would not be a permutation: it would be a different system.',
+    )
+  }
   const published: string[] = []
   const handled: string[] = []
   const failed: { messageId: string; reason: string }[] = []
   const deadLettered: string[] = []
-  const endpoints = [
-    services.ehr.baseUrl,
-    services.pharmacy.baseUrl,
-    services.orchestrator.baseUrl,
-  ]
+  const trace: DriveStep[] = []
   for (let drive = 1; drive <= maximumDrives; drive += 1) {
     let moved = 0
-    for (const baseUrl of endpoints) {
+    for (const service of order) {
+      const baseUrl = services[service].baseUrl
       const result = await call('POST', `${baseUrl}/internal/messaging/pump`)
       if (result.status !== 200) {
         throw new Error(`${baseUrl} answered ${result.status} to a pump drive`)
@@ -88,13 +136,22 @@ export async function settle(
       handled.push(...report.handled)
       failed.push(...report.failed)
       deadLettered.push(...report.deadLettered)
-      moved +=
+      const movedHere =
         report.published.length +
         report.handled.length +
         report.failed.length +
         report.deadLettered.length
+      if (movedHere > 0) {
+        trace.push({
+          drive,
+          service,
+          published: report.published,
+          handled: report.handled,
+        })
+      }
+      moved += movedHere
     }
-    if (moved === 0) return { drives: drive, published, handled, failed, deadLettered }
+    if (moved === 0) return { drives: drive, published, handled, failed, deadLettered, trace }
   }
   throw new Error(`the three processes never settled after ${maximumDrives} drives`)
 }
@@ -280,6 +337,186 @@ export async function prescriptionOfSaga(
       [sagaId],
     )
     return result.rows[0] ?? null
+  } finally {
+    await client.end()
+  }
+}
+
+// ───────────────────────────────────────────────────────────────────────────
+// O QUE UM SERVIÇO PUBLICOU, E O QUE ELE JÁ VIU.
+//
+// Estas quatro leituras existem para os três testes que o plano chama de
+// "onde os bugs reais moram": idempotência por reentrega, independência de
+// ordem e concorrência pela última unidade. Todas leem o POSTGRES DE VERDADE,
+// como o resto da bancada, e cada uma pelo role do serviço dono da tabela.
+
+export interface PublishedEvent {
+  readonly eventId: string
+  readonly eventType: EventType
+  readonly correlationId: string
+  readonly occurredAt: string
+  readonly payloadVersion: number
+  readonly payload: Record<string, unknown>
+}
+
+interface OutboxRow {
+  readonly event_id: string
+  readonly event_type: string
+  readonly correlation_id: string
+  readonly occurred_at: Date
+  readonly payload_version: number
+  readonly payload: Record<string, unknown>
+}
+
+/**
+ * O que este serviço gravou no outbox para esta saga, em ordem de gravação.
+ *
+ * `ORDER BY` QUALIFICADO e apelido que não colide com nome de coluna, pela
+ * mesma razão da leitura do log: o Postgres resolve `ORDER BY` contra os
+ * apelidos de saída antes das colunas, e o defeito que a Fase 1 pagou uma
+ * rodada para encontrar já voltou uma vez em código novo.
+ */
+export async function publishedEventsOf(
+  role: 'ehr_app' | 'pharmacy_app',
+  schema: 'ehr' | 'pharmacy',
+  environment: Environment,
+  sagaId: string,
+): Promise<readonly PublishedEvent[]> {
+  const client = await connectAs(role, environment)
+  try {
+    const result = await client.query<OutboxRow>(
+      `SELECT event_id, event_type, correlation_id, occurred_at, payload_version, payload
+         FROM ${schema}.outbox
+        WHERE correlation_id = $1
+        ORDER BY ${schema}.outbox.sequence`,
+      [sagaId],
+    )
+    return result.rows.map((row) => ({
+      eventId: row.event_id,
+      eventType: row.event_type as EventType,
+      correlationId: row.correlation_id,
+      occurredAt: row.occurred_at.toISOString(),
+      payloadVersion: row.payload_version,
+      payload: row.payload,
+    }))
+  } finally {
+    await client.end()
+  }
+}
+
+/**
+ * REENTREGA EXPLÍCITA: a MESMA mensagem, com o MESMO `eventId`, publicada de
+ * novo no mesmo exchange.
+ *
+ * Não é uma simulação de reentrega — é uma reentrega. O corpo sai do outbox do
+ * serviço que o gravou, byte por byte igual ao que o relay já publicou uma
+ * vez, e o `messageId` do AMQP continua sendo o `eventId` do envelope, que é a
+ * conferência que `readDelivery` faz do outro lado. Entrega duplicada é o
+ * comportamento NORMAL de um outbox com confirmação em pelo menos uma vez, e
+ * este é o caminho por onde ela acontece de verdade.
+ */
+export async function redeliver(
+  broker: BrokerSession,
+  event: PublishedEvent,
+): Promise<void> {
+  await broker.publisher().publish({ ...event, sequence: '0' })
+}
+
+/** As chaves que um consumidor de inbox já reivindicou. Ordenadas, para asserção literal. */
+export async function inboxKeysOf(
+  role: 'ehr_app' | 'pharmacy_app',
+  schema: 'ehr' | 'pharmacy',
+  environment: Environment,
+  consumer: string,
+): Promise<readonly string[]> {
+  const client = await connectAs(role, environment)
+  try {
+    const result = await client.query<{ message_id: string }>(
+      `SELECT message_id FROM ${schema}.inbox WHERE consumer = $1 ORDER BY ${schema}.inbox.message_id`,
+      [consumer],
+    )
+    return result.rows.map((row) => row.message_id)
+  } finally {
+    await client.end()
+  }
+}
+
+export interface InboxClaimRow {
+  readonly consumer: string
+  readonly messageId: string
+}
+
+/**
+ * O que o inbox deste serviço já reivindicou PARA ESTA SAGA.
+ *
+ * A chave dos comandos de saga é `<sagaId>:<Step>` — a mesma que o
+ * `pharmacy.proto` declara como chave de idempotência —, e é por isso que o
+ * filtro é por prefixo. O nome do consumidor vem junto porque ele é metade da
+ * chave primária: dois consumidores do mesmo serviço precisam cada um ver a
+ * mensagem uma vez.
+ */
+export async function inboxClaimsOf(
+  role: 'ehr_app' | 'pharmacy_app',
+  schema: 'ehr' | 'pharmacy',
+  environment: Environment,
+  sagaId: string,
+): Promise<readonly InboxClaimRow[]> {
+  const client = await connectAs(role, environment)
+  try {
+    const result = await client.query<{ consumer: string; message_id: string }>(
+      `SELECT consumer, message_id FROM ${schema}.inbox WHERE message_id LIKE $1
+        ORDER BY ${schema}.inbox.consumer, ${schema}.inbox.message_id`,
+      [`${sagaId}:%`],
+    )
+    return result.rows.map((row) => ({ consumer: row.consumer, messageId: row.message_id }))
+  } finally {
+    await client.end()
+  }
+}
+
+/** Quantas receitas este paciente tem. É assim que "nada foi criado" vira número. */
+export async function prescriptionCountOf(
+  environment: Environment,
+  patientId: string,
+): Promise<number> {
+  const client = await connectAs('ehr_app', environment)
+  try {
+    const result = await client.query<{ total: string }>(
+      'SELECT count(*)::text AS total FROM ehr.prescriptions WHERE patient_id = $1',
+      [patientId],
+    )
+    return Number.parseInt(result.rows[0]?.total ?? '0', 10)
+  } finally {
+    await client.end()
+  }
+}
+
+/**
+ * O que o BANCO responde a uma reserva maior que a prateleira.
+ *
+ * Devolve o SQLSTATE, como `benchmark/patient-history/` faz com a recusa de
+ * `JOIN`: o código é o contrato, e o texto da mensagem muda com o idioma do
+ * servidor. É o que torna "o estoque nunca fica negativo" uma afirmação sobre
+ * o banco em vez de uma sobre a aplicação — a aplicação pode ter um defeito, a
+ * restrição não negocia.
+ */
+export async function overReserve(
+  environment: Environment,
+  medicationId: string,
+): Promise<{ readonly refused: boolean; readonly sqlstate: string | null }> {
+  const client = await connectAs('pharmacy_app', environment)
+  try {
+    await client.query('BEGIN')
+    await client.query(
+      'UPDATE pharmacy.stock_items SET reserved = quantity + 1 WHERE medication_id = $1',
+      [medicationId],
+    )
+    await client.query('ROLLBACK')
+    return { refused: false, sqlstate: null }
+  } catch (error) {
+    await client.query('ROLLBACK')
+    const code = (error as { code?: unknown }).code
+    return { refused: true, sqlstate: typeof code === 'string' ? code : null }
   } finally {
     await client.end()
   }
