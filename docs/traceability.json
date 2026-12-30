@@ -209,6 +209,18 @@
       "whyPending": "O lab irmao tem tres dos seis artefatos construidos e NENHUM ADR. O plano dele declara que o ADR vai delimitar contexto em vez de eleger vencedor, entao a citacao que a §7.6 pede e uma que a fonte se recusa a produzir.",
       "readmeMarker": "traceability:frontend.integration-form"
     },
+    "security.policy-decision-point": {
+      "decision": "One pure policy function decides for REST, gRPC, GraphQL and WebSocket",
+      "status": "convention",
+      "rationale": "a quarta falha deste projeto foi superficie divergindo entre transportes; a forma de nao comete-la e nao haver uma segunda regra para divergir. Nenhuma medicao sustenta isto, e nenhuma e necessaria: a matriz de conformidade PROVA a propriedade em vez de estima-la",
+      "readmeMarker": "traceability:security.policy-decision-point"
+    },
+    "security.issuer-split": {
+      "decision": "Keycloak in the compose for the OIDC flow, a local issuer with a fixed key for the suite",
+      "status": "convention",
+      "rationale": "o Keycloak e pesado e a §7.5 decidiu tira-lo do caminho de teste; a divisao so e honesta porque o codigo do gateway e identico nos dois casos, e so nao e um buraco porque tres provas mostram que as duas raizes de confianca diferem",
+      "readmeMarker": "traceability:security.issuer-split"
+    },
     "domain.prescription": {
       "decision": "The Prescription aggregate is the one produced in clean-vs-ddd, ported with drift verification",
       "status": "ported",

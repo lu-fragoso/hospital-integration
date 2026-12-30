@@ -114,13 +114,18 @@ export const PROSE_FILES = [
   'benchmark/patient-history/README.md',
   'benchmark/saga-debuggability/README.md',
   'docs/adr-002-orquestracao-ou-coreografia.md',
+  'docs/adr-003-persistencia-logica-vs-fisica.md',
+  'docs/adr-004-yarn4-node-modules.md',
   'docs/arquitetura/index.md',
   'docs/arquitetura/01-visualizacao-de-negocio.md',
   'docs/arquitetura/02-condutores-arquiteturais.md',
   'docs/arquitetura/03-estilo-arquitetural.md',
   'docs/arquitetura/04-plataforma-tecnologica.md',
   'docs/arquitetura/05-visualizacao-logica.md',
+  'docs/arquitetura/06-topologia-fisica.md',
   'docs/arquitetura/07-persistencia.md',
+  'docs/arquitetura/09-seguranca.md',
+  'docs/arquitetura/10-interoperabilidade.md',
 ] as const
 
 export interface ProseFile {

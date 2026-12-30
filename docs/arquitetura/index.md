@@ -18,11 +18,11 @@ com o sistema inteiro à vista.
 | 3 | Estilo arquitetural | **Pronto** — reaberto e fechado na Fase 2, com a comparação entre as duas variantes medida e o ADR-002 publicado | 0, 2 |
 | 4 | Plataforma tecnológica | **Pronto** | 0 |
 | 5 | Visualização lógica | **Pronto** — reescrito na Fase 3 com o Laboratório e os três transportes dele; reabre de novo na Fase 4 | 1, 2, 3 |
-| 6 | Topologia física | Não escrito | 3 |
+| 6 | Topologia física | **Pronto** | 3 |
 | 7 | Persistência | **Pronto** — reescrito na Fase 3 com as cinco tabelas do schema `laboratory`; reabre de novo na Fase 4 | 1, 2, 3 |
 | 8 | Apresentação | Não escrito | 5 |
-| 9 | Segurança | Não escrito | 3 |
-| 10 | Interoperabilidade | Não escrito | 3 |
+| 9 | Segurança | **Pronto** | 3 |
+| 10 | Interoperabilidade | **Pronto** | 3 |
 | 11 | Manutenibilidade | Não escrito | 6 |
 | 12 | Alocação de componentes a nós físicos | Não escrito | 6 |
 | 13 | Provas de conceito | Não escrito | 6 |
@@ -42,11 +42,12 @@ Dois existem hoje, e o terceiro chega quando houver o que ele precisa cruzar:
   `docs/traceability.json` — mesmo dispositivo do README. Ver
   `scripts/prose-guard.ts`.
 - **Passo que descreve componente ausente do `docker-compose.yml` é erro de
-  build.** Entra quando o passo 6 existir. Ele continua ausente, e a razão não
-  mudou: são agora QUATRO processos no compose e quatro a citar, mas é o passo
-  6 — topologia física — que o plano manda cruzar, e ele chega com o gateway.
-  Cruzar o passo 5 com o compose seria um guarda diferente do que o plano pede,
-  escrito para o guarda existir.
+  build.** **Acrescentado na Fase 3**, quando o passo 6 nasceu — era a condição
+  que faltava, e está escrita aqui desde a Fase 0. Ele cruza nos DOIS sentidos:
+  um serviço citado no passo 6 que não exista no compose é vermelho, e um
+  serviço do compose que o passo 6 não cite também é — a segunda direção é a
+  que pega o modo de falha real, que é o documento ficar para trás quando um
+  container novo entra.
 - **Nenhum serviço pode alcançar a sequência da saga.** Acrescentado na Fase 2,
   em `.dependency-cruiser.js`, por alcançabilidade sobre o grafo de imports —
   e é ele que torna verificável a afirmação central do passo 3, de que a

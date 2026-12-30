@@ -64,6 +64,13 @@ const ANCHORS_BY_FILE: Readonly<Record<string, number>> = {
   // §6.6 funcionando: ele constrange a própria FORMA — toda afirmação
   // numérica resolve no artefato — e nunca o número.
   'docs/adr-002-orquestracao-ou-coreografia.md': 49,
+  // OS DOIS ADRs DA FASE 3 NÃO PUBLICAM NÚMERO VINDO DE MEDIÇÃO, e os dois
+  // zeros são o caso declarado da limitação deste guarda: eles argumentam
+  // sobre decisões — lógico × físico, e qual `nodeLinker` — e as contas que
+  // fazem são sobre gatilho e custo, não sobre artefato. O `42501` do ADR-003
+  // é um código de erro do Postgres asserido por teste, não uma medição.
+  'docs/adr-003-persistencia-logica-vs-fisica.md': 0,
+  'docs/adr-004-yarn4-node-modules.md': 0,
   'docs/arquitetura/index.md': 0,
   'docs/arquitetura/01-visualizacao-de-negocio.md': 0,
   'docs/arquitetura/02-condutores-arquiteturais.md': 0,
@@ -72,7 +79,15 @@ const ANCHORS_BY_FILE: Readonly<Record<string, number>> = {
   'docs/arquitetura/03-estilo-arquitetural.md': 4,
   'docs/arquitetura/04-plataforma-tecnologica.md': 0,
   'docs/arquitetura/05-visualizacao-logica.md': 0,
+  'docs/arquitetura/06-topologia-fisica.md': 0,
   'docs/arquitetura/07-persistencia.md': 0,
+  // Os três passos da Fase 3 publicam CONTAGENS DE SI MESMOS — 72 casas, 16
+  // superfícies, 10 casos negativos — e nenhuma delas vem de `results.json`:
+  // elas são propriedades do código, asseridas pelos próprios testes que as
+  // enumeram, com piso literal pinado. Ancorá-las exigiria um artefato de
+  // medição que não existe e que não teria pergunta.
+  'docs/arquitetura/09-seguranca.md': 0,
+  'docs/arquitetura/10-interoperabilidade.md': 0,
 }
 
 describe('the local artefacts are part of the anchor root', () => {
