@@ -1,12 +1,18 @@
 // O contrato de comando EHR -> Pharmacy.
 //
-// ESCOPO DELIBERADO: só os dois passos para a frente que a Fase 1 consome
-// (`ReserveStock` e `ConfirmDispensation`). As compensações `ReleaseReservation`
-// e `CancelDispensation` são da Fase 2 e NÃO estão aqui — contrato para passo
-// que ainda não foi construído é especulação, e o próprio ganho do monorepo
-// (mudar contrato e consumidores no mesmo commit) torna a antecipação
-// desnecessária. O mesmo vale para `laboratory`: não existe `.proto` dele neste
-// commit porque não existe serviço dele.
+// ESCOPO: os DOIS PASSOS PARA A FRENTE que a Farmácia executa (`ReserveStock`
+// e `ConfirmDispensation`) e as DUAS COMPENSAÇÕES que os desfazem
+// (`ReleaseReservation` e `CancelDispensation`). As compensações chegaram na
+// Fase 2, no mesmo commit que os consumidores delas — que é o ganho do
+// monorepo que a §7.7 alega e `scripts/monorepo-gains.spec.ts` confere.
+// `laboratory` continua sem `.proto` porque continua sem serviço.
+//
+// AS QUATRO OPERAÇÕES SÃO OS NOMES DOS PASSOS DA SAGA, em inglês e sem
+// tradução: `packages/saga/steps/` define `ReserveStock`, `ConfirmDispensation`,
+// `ReleaseReservation` e `CancelDispensation` como unidades nomeadas, e o
+// injetor de falha do limite de transporte casa o nome do método gRPC com o
+// nome do passo. Um método que se chamasse outra coisa faria o injetor precisar
+// de um mapa, e um mapa é onde os dois lados passam a discordar.
 //
 // POR QUE gRPC AQUI, e a frase é conferida por `scripts/check-traceability.ts`:
 // contrato forte, geração de stub e payload binário menor. A razão medida no
@@ -30,6 +36,18 @@ service PharmacyCommandService {
 
   // S3 da saga de prescrição. Consome uma reserva existente.
   rpc ConfirmDispensation(ConfirmDispensationRequest) returns (ConfirmDispensationResponse);
+
+  // C2 da saga de prescrição — a compensação de `ReserveStock`. Devolve à
+  // prateleira o que estava prometido. Idempotente pela mesma chave
+  // `saga_id` + `step`: uma compensação reentregue não solta o dobro.
+  rpc ReleaseReservation(ReleaseReservationRequest) returns (ReleaseReservationResponse);
+
+  // C3 da saga de prescrição — a compensação de `ConfirmDispensation`. Desfaz
+  // a retirada: as unidades voltam à prateleira E voltam a estar prometidas à
+  // reserva, que volta a `held`. É `ReleaseReservation` quem a solta depois,
+  // e separar as duas é o que torna a cadeia de compensação observável passo a
+  // passo em vez de um `UPDATE` só.
+  rpc CancelDispensation(CancelDispensationRequest) returns (CancelDispensationResponse);
 }
 
 // Uma linha de medicamento da prescrição, do ponto de vista do estoque.
@@ -72,6 +90,30 @@ message ConfirmDispensationRequest {
 
 message ConfirmDispensationResponse {
   // `DSP-00001`.
+  string dispensation_id = 1;
+  // Ver `ReserveStockResponse.already_applied`.
+  bool already_applied = 2;
+}
+
+message ReleaseReservationRequest {
+  string saga_id = 1;
+  string reservation_id = 2;
+}
+
+message ReleaseReservationResponse {
+  // A reserva liberada. O identificador é o mesmo num reenvio, como nos dois
+  // passos para a frente.
+  string reservation_id = 1;
+  // Ver `ReserveStockResponse.already_applied`.
+  bool already_applied = 2;
+}
+
+message CancelDispensationRequest {
+  string saga_id = 1;
+  string dispensation_id = 2;
+}
+
+message CancelDispensationResponse {
   string dispensation_id = 1;
   // Ver `ReserveStockResponse.already_applied`.
   bool already_applied = 2;
