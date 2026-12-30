@@ -17,9 +17,9 @@ com o sistema inteiro à vista.
 | 2 | Condutores arquiteturais | **Pronto** | 0 |
 | 3 | Estilo arquitetural | **Pronto** — reaberto e fechado na Fase 2, com a comparação entre as duas variantes medida e o ADR-002 publicado | 0, 2 |
 | 4 | Plataforma tecnológica | **Pronto** | 0 |
-| 5 | Visualização lógica | **Pronto** — reescrito na Fase 2 com o mediador e `packages/saga`; reabre de novo na Fase 4 | 1, 2 |
+| 5 | Visualização lógica | **Pronto** — reescrito na Fase 3 com o Laboratório e os três transportes dele; reabre de novo na Fase 4 | 1, 2, 3 |
 | 6 | Topologia física | Não escrito | 3 |
-| 7 | Persistência | **Pronto** — reescrito na Fase 2 com o schema `saga` e o `saga_log` dos três schemas; reabre de novo na Fase 4 | 1, 2 |
+| 7 | Persistência | **Pronto** — reescrito na Fase 3 com as cinco tabelas do schema `laboratory`; reabre de novo na Fase 4 | 1, 2, 3 |
 | 8 | Apresentação | Não escrito | 5 |
 | 9 | Segurança | Não escrito | 3 |
 | 10 | Interoperabilidade | Não escrito | 3 |
@@ -42,9 +42,9 @@ Dois existem hoje, e o terceiro chega quando houver o que ele precisa cruzar:
   `docs/traceability.json` — mesmo dispositivo do README. Ver
   `scripts/prose-guard.ts`.
 - **Passo que descreve componente ausente do `docker-compose.yml` é erro de
-  build.** Entra quando o passo 6 existir, na Fase 3. Ele continua ausente, e a
-  razão não mudou: são agora três processos no compose e três a citar, mas é o
-  passo 6 — topologia física — que o plano manda cruzar, e ele é da Fase 3.
+  build.** Entra quando o passo 6 existir. Ele continua ausente, e a razão não
+  mudou: são agora QUATRO processos no compose e quatro a citar, mas é o passo
+  6 — topologia física — que o plano manda cruzar, e ele chega com o gateway.
   Cruzar o passo 5 com o compose seria um guarda diferente do que o plano pede,
   escrito para o guarda existir.
 - **Nenhum serviço pode alcançar a sequência da saga.** Acrescentado na Fase 2,
