@@ -24,6 +24,27 @@ export {
   type ReserveStockResponseWire,
 } from './src/pharmacy-grpc.ts'
 export {
+  EXAM_STATUSES,
+  SPECIMENS,
+  LABORATORY_GRAPHQL_PATH,
+  LABORATORY_SDL_PATH,
+  loadLaboratorySdl,
+  type ExamStatus,
+  type Specimen,
+} from './src/laboratory-graphql.ts'
+export {
+  parseServerMessage,
+  parseSubscribeCommand,
+  EXAM_RESULT_READY,
+  SUBSCRIBE,
+  SUBSCRIPTION_CONFIRMED,
+  type ExamResultReady,
+  type LaboratoryServerMessage,
+  type NotificationRefused,
+  type SubscribeToPatient,
+  type SubscriptionConfirmed,
+} from './src/laboratory-notifications.ts'
+export {
   EVENT_TYPES,
   EXCHANGE,
   parseDispensationCancelled,

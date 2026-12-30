@@ -285,6 +285,7 @@ describe('the migration ledger is out of reach of the application roles', () => 
       { filename: '010-ehr-saga-log.sql', applied_as: 'ehr_app' },
       { filename: '011-pharmacy-saga-log-and-compensation.sql', applied_as: 'pharmacy_app' },
       { filename: '012-saga-orchestration-log.sql', applied_as: 'saga_app' },
+      { filename: '013-laboratory-exams-and-reports.sql', applied_as: 'laboratory_app' },
     ])
   })
 })

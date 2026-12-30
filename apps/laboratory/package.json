@@ -1,0 +1,23 @@
+{
+  "name": "@hospital/laboratory",
+  "version": "0.1.0",
+  "private": true,
+  "type": "commonjs",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "dependencies": {
+    "@apollo/server": "^5.0.0",
+    "@hospital/contracts": "workspace:^",
+    "@hospital/messaging": "workspace:^",
+    "@hospital/persistence": "workspace:^",
+    "dataloader": "^2.2.3",
+    "graphql": "^16.11.0",
+    "kysely": "^0.29.10",
+    "pg": "^8.23.1",
+    "ws": "^8.18.3"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.1"
+  }
+}

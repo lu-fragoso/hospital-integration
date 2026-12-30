@@ -7,19 +7,33 @@
     "Fase 4; aqui ha o problema, com evidencia executavel, e nada que o",
     "resolva. Ver o README ao lado.",
     "",
+    "A FASE 3 TROUXE O LABORATORIO, e todo numero daqui se moveu: a",
+    "pergunta passou a incluir os exames do paciente, servicesThatMustBeUp",
+    "foi de 2 para 3 (medido matando um processo de cada vez), o JOIN",
+    "negado atravessa tres schemas e a faxina do banco custa mais uma",
+    "conexao.",
+    "",
+    "DOIS CAMPOS FORAM SUBSTITUIDOS, e a troca esta declarada aqui porque",
+    "mudar o significado de um campo mantendo o nome e a forma mais",
+    "silenciosa de um artefato passar a mentir. sequentialRequests e",
+    "parallelisableRequests descreviam uma CORRENTE de duas chamadas; com",
+    "tres servicos a composicao e um GRAFO, e no lugar deles estao waves,",
+    "requestsOnTheLongestChain, requestsThatCanShareAWave e callsByWave.",
+    "",
     "Todo numero daqui sai de servidores de verdade, de um Postgres de",
     "verdade e de um broker de verdade. Nenhum relogio entra no arquivo:",
     "as respostas medidas carregam identificadores, estados e dias de",
     "calendario, e a unidade de toda contagem e discreta."
   ],
-  "question": "the complete history of a patient: every prescription, and for each one whether the pharmacy dispensed it",
+  "question": "the complete history of a patient: every prescription, and for each one whether the pharmacy dispensed it; and every exam, and for each one whether the laboratory reported it",
   "fixture": {
     "patientId": "PAT-0001",
-    "resetConnectionsRequired": 3,
+    "resetConnectionsRequired": 4,
     "resetRoles": [
       "ehr_app",
       "pharmacy_app",
-      "saga_app"
+      "saga_app",
+      "laboratory_app"
     ],
     "whyOneConnectionPerSchema": "no role may touch a schema that is not its own, so even cleaning the demonstration database costs one connection per schema",
     "issuedPrescription": "PRE-00003",
@@ -41,24 +55,43 @@
   "strategies": {
     "fan_out": {
       "available": true,
-      "servicesThatMustBeUp": 2,
+      "servicesThatMustBeUp": 3,
       "serviceNames": [
         "ehr",
+        "laboratory",
         "pharmacy"
       ],
-      "requests": 2,
-      "sequentialRequests": 2,
-      "parallelisableRequests": 0,
-      "whyNothingIsParallelisable": "the pharmacy has no notion of a patient, so the list of prescription ids can only come from the EHR; the second call cannot start before the first one answers",
+      "requests": 3,
+      "waves": 2,
+      "requestsOnTheLongestChain": 2,
+      "requestsThatCanShareAWave": 2,
+      "callsByWave": [
+        {
+          "wave": 1,
+          "services": [
+            "ehr",
+            "laboratory"
+          ]
+        },
+        {
+          "wave": 2,
+          "services": [
+            "pharmacy"
+          ]
+        }
+      ],
+      "whatOverlapsAndWhatCannot": "the laboratory knows what a patient is, so its call does not wait for anybody; the pharmacy does not, so its call cannot start before the EHR answers with the list of prescription ids. Three requests, two waves",
       "responseBytes": {
         "ehr": 684,
+        "laboratory": 283,
         "pharmacy": 107,
-        "total": 791
+        "total": 1074
       },
       "requestTargetBytes": {
         "ehr": 32,
+        "laboratory": 24,
         "pharmacy": 52,
-        "total": 84
+        "total": 108
       },
       "bytesCounted": "response bodies as received, and request targets (path and query string)",
       "bytesNotCounted": "HTTP headers, TCP framing, and everything the harness does — the counted numbers are cross-checked against the content-length each server declared",
@@ -67,37 +100,65 @@
           "service": "ehr",
           "method": "GET",
           "target": "/patients/PAT-0001/prescriptions",
+          "wave": 1,
           "status": 200,
           "requestTargetBytes": 32,
           "responseBytes": 684,
           "declaredContentLength": 684
         },
         {
+          "service": "laboratory",
+          "method": "GET",
+          "target": "/patients/PAT-0001/exams",
+          "wave": 1,
+          "status": 200,
+          "requestTargetBytes": 24,
+          "responseBytes": 283,
+          "declaredContentLength": 283
+        },
+        {
           "service": "pharmacy",
           "method": "GET",
           "target": "/dispensations?prescriptionIds=PRE-00001%2CPRE-00003",
+          "wave": 2,
           "status": 200,
           "requestTargetBytes": 52,
           "responseBytes": 107,
           "declaredContentLength": 107
         }
       ],
-      "answer": [
-        {
-          "prescriptionId": "PRE-00001",
-          "status": "pending",
-          "dispensationId": null
-        },
-        {
-          "prescriptionId": "PRE-00003",
-          "status": "fulfilled",
-          "dispensationId": "DSP-00001"
-        }
-      ],
+      "answer": {
+        "prescriptions": [
+          {
+            "prescriptionId": "PRE-00001",
+            "status": "pending",
+            "dispensationId": null
+          },
+          {
+            "prescriptionId": "PRE-00003",
+            "status": "fulfilled",
+            "dispensationId": "DSP-00001"
+          }
+        ],
+        "exams": [
+          {
+            "examId": "EXM-00001",
+            "status": "resulted",
+            "reportId": "RPT-00001"
+          },
+          {
+            "examId": "EXM-00002",
+            "status": "collected",
+            "reportId": null
+          }
+        ]
+      },
       "sameDataGuard": {
-        "comparedAgainst": "the privileged cross-schema JOIN, which is the query the fan-out exists to replace",
+        "comparedAgainst": "the privileged cross-schema query, which is the one the fan-out exists to replace",
         "agrees": true,
-        "prescriptionIds": [
+        "entryIds": [
+          "EXM-00001",
+          "EXM-00002",
           "PRE-00001",
           "PRE-00003"
         ]
@@ -112,7 +173,12 @@
     }
   },
   "deniedJoin": {
-    "statement": "SELECT p.id AS prescription_id, p.status, d.id AS dispensation_id FROM ehr.prescriptions p LEFT JOIN pharmacy.dispensations d ON d.prescription_id = p.id WHERE p.patient_id = $1 ORDER BY p.id",
+    "statement": "SELECT 'prescription' AS kind, p.id AS entry_id, p.status AS entry_status, d.id AS linked_id FROM ehr.prescriptions p LEFT JOIN pharmacy.dispensations d ON d.prescription_id = p.id WHERE p.patient_id = $1 UNION ALL SELECT 'exam', e.id, e.status, r.id FROM laboratory.exams e LEFT JOIN laboratory.reports r ON r.exam_id = e.id WHERE e.patient_id = $1 ORDER BY kind, entry_id",
+    "schemasCrossed": [
+      "ehr",
+      "pharmacy",
+      "laboratory"
+    ],
     "connectedAs": {
       "currentUser": "ehr_app",
       "isSuperuser": false
@@ -122,25 +188,39 @@
     "messageRecorded": false,
     "whyTheMessageIsNotRecorded": "the SQLSTATE is the contract; the message text changes with locale and server version, and an artifact that pinned it would break on a machine that speaks another language",
     "control": {
-      "describedAs": "the same statement, run by a role that may cross both schemas",
+      "describedAs": "the same statement, run by a role that may cross all three schemas",
       "outcome": "ok",
-      "rows": 2,
+      "rows": 4,
       "answer": [
         {
-          "prescriptionId": "PRE-00001",
-          "status": "pending",
-          "dispensationId": null
+          "kind": "exam",
+          "entryId": "EXM-00001",
+          "status": "resulted",
+          "linkedId": "RPT-00001"
         },
         {
-          "prescriptionId": "PRE-00003",
+          "kind": "exam",
+          "entryId": "EXM-00002",
+          "status": "collected",
+          "linkedId": null
+        },
+        {
+          "kind": "prescription",
+          "entryId": "PRE-00001",
+          "status": "pending",
+          "linkedId": null
+        },
+        {
+          "kind": "prescription",
+          "entryId": "PRE-00003",
           "status": "fulfilled",
-          "dispensationId": "DSP-00001"
+          "linkedId": "DSP-00001"
         }
       ]
     }
   },
   "tornRead": {
-    "howItWasForced": "an explicit barrier between the two reads of the fan-out, awaited to completion — not a race. A demonstration that depends on winning a race is one that sometimes does not happen",
+    "howItWasForced": "an explicit barrier between the two waves of the fan-out, awaited to completion — not a race. A demonstration that depends on winning a race is one that sometimes does not happen",
     "interleavedWrite": "the forward path of the issued prescription ran to completion: stock reserved, dispensation confirmed, prescription marked fulfilled",
     "observed": {
       "prescriptionId": "PRE-00003",
@@ -148,18 +228,20 @@
       "dispensationReportedByThePharmacy": "DSP-00001"
     },
     "databaseBeforeTheWrite": {
-      "prescriptionId": "PRE-00003",
+      "kind": "prescription",
+      "entryId": "PRE-00003",
       "status": "pending",
-      "dispensationId": null
+      "linkedId": null
     },
     "databaseAfterTheWrite": {
-      "prescriptionId": "PRE-00003",
+      "kind": "prescription",
+      "entryId": "PRE-00003",
       "status": "fulfilled",
-      "dispensationId": "DSP-00001"
+      "linkedId": "DSP-00001"
     },
     "theObservedCombinationWasNeverInTheDatabase": true,
     "control": {
-      "describedAs": "the same fan-out with nothing written between the two reads",
+      "describedAs": "the same fan-out with nothing written between the two waves",
       "observed": {
         "prescriptionId": "PRE-00003",
         "statusReportedByTheEhr": "fulfilled",
@@ -169,16 +251,32 @@
     }
   },
   "serviceOutage": {
-    "describedAs": "the same fan-out, run once with both services up and once with the pharmacy process killed",
+    "describedAs": "the same fan-out, run once with every service up and then once after killing each service in turn, from the last wave to the first",
     "withEveryServiceUp": {
       "completed": true,
-      "prescriptions": 2
+      "prescriptions": 2,
+      "exams": 2
     },
-    "withThePharmacyDown": {
-      "completed": false,
-      "failedAtService": "pharmacy",
-      "errorCode": "ECONNREFUSED"
-    },
-    "servicesThatMustBeUp": 2
+    "outages": [
+      {
+        "killed": "pharmacy",
+        "completed": false,
+        "failedAtService": "pharmacy",
+        "errorCode": "ECONNREFUSED"
+      },
+      {
+        "killed": "laboratory",
+        "completed": false,
+        "failedAtService": "laboratory",
+        "errorCode": "ECONNREFUSED"
+      },
+      {
+        "killed": "ehr",
+        "completed": false,
+        "failedAtService": "ehr",
+        "errorCode": "ECONNREFUSED"
+      }
+    ],
+    "servicesThatMustBeUp": 3
   }
 }

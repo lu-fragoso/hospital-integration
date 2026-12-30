@@ -39,6 +39,7 @@ COPY packages/persistence/package.json ./packages/persistence/package.json
 COPY packages/saga/package.json        ./packages/saga/package.json
 COPY apps/ehr/package.json             ./apps/ehr/package.json
 COPY apps/pharmacy/package.json        ./apps/pharmacy/package.json
+COPY apps/laboratory/package.json      ./apps/laboratory/package.json
 COPY apps/orchestrator/package.json    ./apps/orchestrator/package.json
 
 # `--immutable` falha se o lockfile precisar mudar. Dentro de uma imagem Alpine
@@ -50,12 +51,18 @@ RUN yarn install --immutable
 # ─────────────────────────────────────────────────────────────────────────────
 # 2. O código.
 #
-# `packages/` INTEIRO, e isso inclui `packages/contracts/proto/pharmacy.proto`.
-# O `.proto` é lido em RUNTIME pelo `@grpc/proto-loader`, nos dois lados: um
-# Dockerfile que copiasse só os `.ts` subiria uma imagem que falha ao abrir a
-# porta gRPC, e a falha apareceria no boot e não no build. A lição é do plano
-# do gRPC do repositório irmão, e está repetida aqui porque o modo de falha é
-# o mesmo.
+# `packages/` INTEIRO, e isso inclui DOIS CONTRATOS LIDOS EM RUNTIME:
+# `packages/contracts/proto/pharmacy.proto`, carregado pelo
+# `@grpc/proto-loader`, e `packages/contracts/graphql/laboratory.graphql`,
+# carregado pelo `@apollo/server` no boot do Laboratório. Um Dockerfile que
+# copiasse só os `.ts` subiria imagens que falham ao abrir a porta gRPC e a
+# porta GraphQL, e a falha apareceria no BOOT e não no build. A lição é do
+# plano do gRPC do repositório irmão; a Fase 3 a repetiu com o SDL porque o
+# modo de falha é exatamente o mesmo.
+#
+# A exclusão de `*.md` em `.dockerignore` NÃO alcança `.graphql` — e isso está
+# escrito aqui porque a pergunta "o contrato entrou na imagem?" é respondida
+# por dois arquivos, não por um.
 #
 # `env/` entra porque `localEnvironment()` lê `env/*.env` como PISO e deixa o
 # ambiente do processo vencer — e é o compose que fornece os valores que

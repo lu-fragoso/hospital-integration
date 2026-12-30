@@ -17,8 +17,10 @@ export {
 export { configurePostgresTypeParsers } from './src/type-parsers.ts'
 export {
   resetToSeed,
+  SEEDED_EXAMS,
   SEEDED_PATIENTS,
   SEEDED_PRESCRIPTIONS,
+  SEEDED_REPORTS,
   SEEDED_STOCK,
   type ResetReport,
 } from './src/fixture.ts'

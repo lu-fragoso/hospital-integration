@@ -1,11 +1,11 @@
-// OS DOIS SERVIÇOS, SUBIDOS DE VERDADE, como processos filhos.
+// OS TRÊS SERVIÇOS, SUBIDOS DE VERDADE, como processos filhos.
 //
 // O benchmark da §7.3 conta requisições e bytes "contra servidores de pé, como
 // no benchmark de idas e voltas do irmão". Então aqui não há cliente em
-// processo, não há handler chamado direto e não há servidor simulado: dois
+// processo, não há handler chamado direto e não há servidor simulado: três
 // processos separados, cada um conectando ao Postgres como o seu próprio role,
-// falando HTTP e gRPC por socket. É também o que permite MEDIR a amplificação
-// de falha derrubando um deles — o que não faria sentido algum se os dois
+// falando HTTP por socket. É também o que permite MEDIR a amplificação de
+// falha derrubando um por um — o que não faria sentido algum se os três
 // vivessem dentro do medidor.
 //
 // A ESPERA PELA SUBIDA É POR SINAL, NÃO POR TEMPO. O processo filho imprime
@@ -29,6 +29,12 @@ export const BENCHMARK_PORTS = {
   ehrHttp: 4910,
   pharmacyHttp: 4920,
   pharmacyGrpc: 4921,
+  // O Laboratório sobe as TRÊS portas dele aqui, mesmo que o fan-out só use a
+  // REST: subir meio serviço no banco de medição seria medir contra um
+  // processo que não é o que o compose sobe.
+  laboratoryHttp: 4930,
+  laboratoryGraphql: 4932,
+  laboratoryWs: 4933,
 } as const
 
 /**
@@ -64,6 +70,17 @@ const SERVICES: readonly ServiceSpecification[] = [
     environment: { EHR_HTTP_PORT: String(BENCHMARK_PORTS.ehrHttp) },
   },
   {
+    name: 'laboratory',
+    entry: join('apps', 'laboratory', 'src', 'main.ts'),
+    readyLine: /^laboratory listening: REST \d+, GraphQL \d+, WebSocket \d+$/m,
+    port: BENCHMARK_PORTS.laboratoryHttp,
+    environment: {
+      LABORATORY_HTTP_PORT: String(BENCHMARK_PORTS.laboratoryHttp),
+      LABORATORY_GRAPHQL_PORT: String(BENCHMARK_PORTS.laboratoryGraphql),
+      LABORATORY_WS_PORT: String(BENCHMARK_PORTS.laboratoryWs),
+    },
+  },
+  {
     name: 'pharmacy',
     entry: join('apps', 'pharmacy', 'src', 'main.ts'),
     readyLine: /^pharmacy listening: REST \d+, gRPC \d+$/m,
@@ -84,6 +101,7 @@ function start(specification: ServiceSpecification): Promise<ServiceHandle> {
 
 export interface StartedServices {
   readonly ehr: ServiceHandle
+  readonly laboratory: ServiceHandle
   readonly pharmacy: ServiceHandle
   stopAll(): Promise<void>
 }
@@ -92,13 +110,17 @@ export async function startServices(): Promise<StartedServices> {
   // A ordem deixou de importar na Fase 2 — o Prontuário não abre mais cliente
   // gRPC nenhum na subida, porque ele não conhece a Farmácia —, mas continua
   // sendo esta por um motivo que não mudou: o lado que atende sobe primeiro.
-  const pharmacy = await start(SERVICES[1] as ServiceSpecification)
+  // O Laboratório não conhece nem é conhecido por ninguém na subida.
+  const pharmacy = await start(SERVICES[2] as ServiceSpecification)
+  const laboratory = await start(SERVICES[1] as ServiceSpecification)
   const ehr = await start(SERVICES[0] as ServiceSpecification)
   return {
     ehr,
+    laboratory,
     pharmacy,
     stopAll: async (): Promise<void> => {
       await ehr.stop()
+      await laboratory.stop()
       await pharmacy.stop()
     },
   }

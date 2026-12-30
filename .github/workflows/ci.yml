@@ -68,12 +68,12 @@ jobs:
       # `supportedArchitectures` com linux/musl — ver o comentário lá.
       - run: yarn install --immutable
 
-      # CINCO CONTAINERS, com as imagens dos TRÊS processos CONSTRUÍDAS aqui.
+      # SEIS CONTAINERS, com as imagens dos QUATRO processos CONSTRUÍDAS aqui.
       # Um Dockerfile que só é exercitado na máquina de quem o escreveu é um
       # Dockerfile que quebra no dia em que alguém mais precisa dele — e o modo
       # de falha típico é o `.proto`, que é lido em RUNTIME e some quando a
       # cópia para dentro da imagem é seletiva demais.
-      - name: bring up postgres, rabbitmq, the two services and the mediator
+      - name: bring up postgres, rabbitmq, the three services and the mediator
         run: docker compose up -d --build --wait
 
       # "O gateway é a única entrada" (§7.5), como COMANDO QUE FALHA. No perfil
@@ -81,7 +81,7 @@ jobs:
       # a afirmação do README é falsa e o build para aqui.
       - name: the services publish no host port in the default profile
         run: |
-          for port in 4010 4030; do
+          for port in 4010 4030 4032 4033 4040; do
             if curl -sS --max-time 5 "http://localhost:$port/health"; then
               echo "something answered on host port $port: the single-entrance claim is false."
               exit 1
@@ -89,7 +89,8 @@ jobs:
             echo "curl against $port did not connect, which is what the README says."
           done
           docker compose exec -T ehr node -e "fetch('http://ehr:4010/health').then(r=>r.text()).then(t=>console.log('from inside the network:', t))"
-          docker compose exec -T orchestrator node -e "fetch('http://orchestrator:4030/health').then(r=>r.text()).then(t=>console.log('from inside the network:', t))"
+          docker compose exec -T orchestrator node -e "fetch('http://orchestrator:4040/health').then(r=>r.text()).then(t=>console.log('from inside the network:', t))"
+          docker compose exec -T laboratory node -e "fetch('http://laboratory:4030/health').then(r=>r.text()).then(t=>console.log('from inside the network:', t))"
 
       # Uma conexão por migration, como o role que cada arquivo declara. A
       # saída deste passo é a evidência de que elas não foram aplicadas como
@@ -167,11 +168,15 @@ jobs:
       # A sobreposição de desenvolvimento publica as portas ao host — é a única
       # coisa que ela muda — porque a demonstração roda de fora da rede do
       # compose.
+      # O LABORATÓRIO, NOS CONTAINERS: uma consulta GraphQL composta de
+      # verdade e um empurrão de WebSocket de verdade, esperado POR EVENTO e
+      # nunca por `sleep`.
       - name: the saga crosses both variants, in containers
         run: |
           docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --wait
           yarn demo:saga
           yarn demo:prescription
+          yarn demo:laboratory
 
       - name: compose logs on failure
         if: failure()

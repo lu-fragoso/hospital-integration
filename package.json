@@ -20,7 +20,8 @@
     "benchmark:patient-history": "node --enable-source-maps -r ./tools/swc-register.cjs benchmark/patient-history/run.ts",
     "benchmark:saga-debuggability": "node --enable-source-maps -r ./tools/swc-register.cjs benchmark/saga-debuggability/run.ts",
     "demo:prescription": "node --enable-source-maps -r ./tools/swc-register.cjs scripts/demo-prescription.ts",
-    "demo:saga": "node --enable-source-maps -r ./tools/swc-register.cjs scripts/demo-saga.ts"
+    "demo:saga": "node --enable-source-maps -r ./tools/swc-register.cjs scripts/demo-saga.ts",
+    "demo:laboratory": "node --enable-source-maps -r ./tools/swc-register.cjs scripts/demo-laboratory.ts"
   },
   "devDependencies": {
     "@swc/core": "^1.16.32",

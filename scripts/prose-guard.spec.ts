@@ -51,8 +51,14 @@ const anchors = proseFiles.flatMap((file) => extractAnchors(file.file, file.mark
  * SEM âncora passa intacto, e a mitigação é de redação, não de ferramenta.
  */
 const ANCHORS_BY_FILE: Readonly<Record<string, number>> = {
-  'README.md': 26,
-  'benchmark/patient-history/README.md': 12,
+  // 27 na Fase 3: a tabela do fan-out trocou `parallelisableRequests` por
+  // `waves` (o mesmo número de âncoras) e a seção do Laboratório acrescentou
+  // UMA — o N+1 que o irmão mediu, que é o lastro de "nasce com DataLoader".
+  'README.md': 27,
+  // 21 na Fase 3, contra 12 na Fase 1. O artefato ganhou a coluna do
+  // Laboratório (bytes por serviço), as rodadas, e a tabela de quedas — uma
+  // linha por serviço morto, com o serviço que quebrou ao lado.
+  'benchmark/patient-history/README.md': 21,
   'benchmark/saga-debuggability/README.md': 25,
   // O ADR-002 é o arquivo mais denso em número do repositório, e isso é a
   // §6.6 funcionando: ele constrange a própria FORMA — toda afirmação

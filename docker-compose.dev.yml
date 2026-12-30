@@ -21,8 +21,9 @@
 # mecanismo que o Compose oferece para exatamente este caso.
 #
 # PORTAS. Iguais por dentro e por fora, para que a URL do README seja a URL de
-# verdade: 4010 (REST do Prontuário), 4020 (REST da Farmácia) e 4021 (gRPC da
-# Farmácia). A faixa 4xxx é a do plano, escolhida para não colidir com o
+# verdade: 4010 (REST do Prontuário), 4020 (REST da Farmácia), 4021 (gRPC da
+# Farmácia), 4030/4032/4033 (REST, GraphQL e WebSocket do Laboratório) e 4040
+# (o mediador). A faixa 4xxx é a do plano, escolhida para não colidir com o
 # `api-styles-lab` (3000–3030) nem com o `micro-frontends-4-ways` (8000–8052).
 # A SOBREPOSIÇÃO LIGA TAMBÉM O INJETOR DE FALHA, e isso é o que o plano manda:
 # o injetor "fica atrás de uma flag de ambiente que o compose só liga no perfil
@@ -40,7 +41,16 @@ services:
 
   orchestrator:
     ports:
+      # 4040 DESDE A FASE 3. A 4030 é do Laboratório na tabela de portas do
+      # plano, e o mediador — que a Fase 2 inventou e que a tabela não
+      # previa — a tinha ocupado. Ver `env/host.env`.
+      - '4040:4040'
+
+  laboratory:
+    ports:
       - '4030:4030'
+      - '4032:4032'
+      - '4033:4033'
 
   pharmacy:
     environment:

@@ -26,9 +26,15 @@
 import { describe, expect, it } from 'vitest'
 import { EXCHANGE, EVENT_TYPES, PHARMACY_SERVICE_NAME } from '@hospital/contracts'
 import { Crm, Dosage, PrescriptionId } from '@hospital/domain'
-import { APPLICATION_ROLES, MIGRATION_ROLES, SEEDED_STOCK } from '@hospital/persistence'
+import {
+  APPLICATION_ROLES,
+  MIGRATION_ROLES,
+  SEEDED_EXAMS,
+  SEEDED_STOCK,
+} from '@hospital/persistence'
 import { CountingClock, isoUtc } from '@hospital/messaging'
 import { EHR_SAGA_QUEUE_BASE } from '@hospital/ehr'
+import { COMPOSED_EXAM_QUERY } from '@hospital/laboratory'
 import { RESERVE_STOCK_CONSUMER } from '@hospital/pharmacy'
 import { STEP_NAMES } from '@hospital/saga'
 import { FORWARD_STEPS } from '@hospital/saga/orchestration'
@@ -56,14 +62,18 @@ describe('the workspace packages resolve by their published names', () => {
     )
   })
 
-  it('resolves the two services, which is what makes the first gain demonstrable', () => {
+  it('resolves the three services, which is what makes the first gain demonstrable', () => {
     // Antes da Fase 1 não havia CONSUMIDOR do contrato, e a segunda metade do
     // ganho nº 1 do monorepo estava declarada como não demonstrável. Agora os
-    // dois serviços importam `@hospital/contracts`, e o `tsc` da raiz cruza os
-    // três numa execução só.
+    // TRÊS serviços importam `@hospital/contracts` — o Laboratório carrega o
+    // SDL de lá —, e o `tsc` da raiz cruza todos numa execução só.
     expect(PHARMACY_SERVICE_NAME).toBe('hospital.pharmacy.v1.PharmacyCommandService')
     expect(EHR_SAGA_QUEUE_BASE).toBe('ehr.saga-reactions')
     expect(RESERVE_STOCK_CONSUMER).toBe('pharmacy.reserve-stock')
+    // A consulta composta é declarada UMA vez, no índice do Laboratório, e
+    // três consumidores a usam — dois specs e a demonstração. Três cópias de
+    // uma consulta é como duas delas passam a medir outra coisa.
+    expect(COMPOSED_EXAM_QUERY).toContain('query ComposedExam($id: ID!)')
   })
 
   it('resolves @hospital/saga by its name, and its orchestration by its subpath', () => {
@@ -95,6 +105,11 @@ describe('the workspace packages resolve by their published names', () => {
       'MED-00002',
       'MED-00003',
       'MED-00004',
+    ])
+    expect(SEEDED_EXAMS.map((exam) => exam.examId)).toEqual([
+      'EXM-00001',
+      'EXM-00002',
+      'EXM-00003',
     ])
   })
 })

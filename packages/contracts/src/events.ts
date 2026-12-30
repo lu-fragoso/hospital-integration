@@ -31,10 +31,19 @@
 // em `packages/saga/orchestration/sequence.ts`, e uma regra de
 // `dependency-cruiser` proíbe qualquer serviço de importá-la.
 //
-// OS EVENTOS DE LABORATÓRIO E DE MODELO DE LEITURA continuam ausentes, pela
-// razão de sempre: contrato de consumidor que não existe é especulação, e o
-// ganho que a §7.7 atribui ao monorepo — mudar o contrato e os consumidores no
-// mesmo commit — é o que torna a antecipação desnecessária.
+// A FASE 3 TROUXE O LABORATÓRIO E ESTA LISTA NÃO MUDOU, e a razão está escrita
+// por extenso em `laboratory-notifications.ts`: "resultado pronto" não
+// atravessa o exchange, porque quem assina é um CLIENTE e não um serviço. Esta
+// lista é o conjunto dos fatos que viajam ENTRE SERVIÇOS por AMQP — é sobre
+// ela que `benchmark/saga-debuggability/graph.ts` monta o grafo "quem conhece
+// quem", exigindo um publicador por tipo e listando os que ninguém assina.
+// Declarar aqui um evento cujo único assinante é o próprio publicador poria no
+// grafo uma aresta que não existe.
+//
+// OS EVENTOS DE MODELO DE LEITURA continuam ausentes, pela razão de sempre:
+// contrato de consumidor que não existe é especulação, e o ganho que a §7.7
+// atribui ao monorepo — mudar o contrato e os consumidores no mesmo commit — é
+// o que torna a antecipação desnecessária.
 //
 // AS ROUTING KEYS são declaradas aqui junto com o tipo porque são a mesma
 // decisão: o binding da fila e o `eventType` do envelope têm de concordar, e

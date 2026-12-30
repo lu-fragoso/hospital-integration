@@ -37,8 +37,8 @@ function withoutComments(sql: string): string {
     .join('\n')
 }
 
-describe('the migration set, as it stands in phase 2', () => {
-  it('is the thirteen files, in the order the filenames impose', () => {
+describe('the migration set, as it stands in phase 3', () => {
+  it('is the fourteen files, in the order the filenames impose', () => {
     // Pino literal, não contagem. Uma migration nova é um ato deliberado e tem
     // de aparecer num diff de teste; uma migration que SUMIU tem de ficar
     // vermelha em vez de ser varrida em silêncio.
@@ -56,6 +56,7 @@ describe('the migration set, as it stands in phase 2', () => {
       '010-ehr-saga-log.sql',
       '011-pharmacy-saga-log-and-compensation.sql',
       '012-saga-orchestration-log.sql',
+      '013-laboratory-exams-and-reports.sql',
     ])
   })
 
@@ -91,6 +92,10 @@ describe('the migration set, as it stands in phase 2', () => {
       '010-ehr-saga-log.sql -> ehr_app',
       '011-pharmacy-saga-log-and-compensation.sql -> pharmacy_app',
       '012-saga-orchestration-log.sql -> saga_app',
+      // O TERCEIRO SERVIÇO, pelo seu próprio dono. O role e o schema já
+      // existiam desde a migration 000 — a Fase 0 criou a fronteira de todos
+      // de uma vez —, e por isso a 013 NÃO precisa do superusuário.
+      '013-laboratory-exams-and-reports.sql -> laboratory_app',
     ])
   })
 
@@ -227,7 +232,7 @@ describe('no domain table carries DEFAULT now()', () => {
     (migration) => !migration.filename.includes('audit') && migration.applyAs !== ADMIN_ROLE,
   )
 
-  it('scans the migrations that create domain tables, and there are nine of them', () => {
+  it('scans the migrations that create domain tables, and there are ten of them', () => {
     // O piso da varredura. Sem ele, um filtro que parasse de casar deixaria
     // este bloco verde tendo lido zero arquivos.
     expect(domainMigrations.map((migration) => migration.filename)).toEqual([
@@ -240,6 +245,7 @@ describe('no domain table carries DEFAULT now()', () => {
       '010-ehr-saga-log.sql',
       '011-pharmacy-saga-log-and-compensation.sql',
       '012-saga-orchestration-log.sql',
+      '013-laboratory-exams-and-reports.sql',
     ])
   })
 

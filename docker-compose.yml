@@ -204,7 +204,7 @@ services:
       POSTGRES_PORT: '5432'
       RABBITMQ_HOST: rabbitmq
       RABBITMQ_PORT: '5672'
-      ORCHESTRATOR_HTTP_PORT: '4030'
+      ORCHESTRATOR_HTTP_PORT: '4040'
       EHR_HTTP_HOST: ehr
       EHR_HTTP_PORT: '4010'
       PHARMACY_GRPC_HOST: pharmacy
@@ -217,6 +217,48 @@ services:
       ehr:
         condition: service_healthy
       pharmacy:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:4040/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  # ─────────────────────────────────────────────────────────────────────────
+  # O TERCEIRO SERVIÇO, e o primeiro a falar mais de dois transportes.
+  #
+  #   4030 REST      — leitura rasa e o comando que emite o laudo
+  #   4032 GraphQL   — a visão composta de um exame, escopo de um serviço
+  #   4033 WebSocket — "resultado pronto", empurrado a quem assinou
+  #
+  # A 4031 (gRPC) está na tabela de portas do plano e NÃO é aberta: o
+  # Laboratório não recebe comando de outro serviço nesta fase, e porta sem
+  # chamador é capacidade declarada que não existe.
+  #
+  # ELE NÃO DEPENDE DO RABBITMQ, e a ausência é decisão: o Laboratório não
+  # participa da saga de prescrição e não tem outbox nem inbox. O único fato
+  # que ele publica vai para um CLIENTE por WebSocket, não para um serviço por
+  # AMQP. Ver `apps/laboratory/src/service.ts` para o custo declarado disso.
+  laboratory:
+    build:
+      context: .
+      args:
+        SERVICE_ENTRY: apps/laboratory/src/main.ts
+    env_file:
+      - ./env/credentials.env
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: '5432'
+      LABORATORY_HTTP_PORT: '4030'
+      LABORATORY_GRAPHQL_PORT: '4032'
+      LABORATORY_WS_PORT: '4033'
+    depends_on:
+      postgres:
         condition: service_healthy
     healthcheck:
       test:

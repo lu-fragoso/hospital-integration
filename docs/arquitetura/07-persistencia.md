@@ -1,9 +1,10 @@
 # Passo 7 — Persistência
 
-> **REESCRITO E FECHADO NA FASE 2.** Nasceram o schema `saga`, com role
-> próprio (`saga_app`) e sem concessão cruzada, e a tabela `saga_log` nos TRÊS
-> schemas. Os dois estão descritos abaixo, na seção "O que a Fase 2
-> acrescentou". O passo reabre de novo na Fase 4, com o schema `readmodel`.
+> **REESCRITO E FECHADO NA FASE 3.** A Fase 2 trouxe o schema `saga` e a
+> tabela `saga_log` nos três schemas; a Fase 3 encheu o schema `laboratory`,
+> que existia vazio desde a Fase 0. Os dois acréscimos estão descritos abaixo,
+> nas seções "O que a Fase 2 acrescentou" e "O que a Fase 3 acrescentou". O
+> passo reabre de novo na Fase 4, com o schema `readmodel`.
 
 **Situação: pronto — reabre na Fase 4.** O schema `readmodel` existe vazio
 desde a Fase 0 e só ganha tabelas quando o CQRS chegar; quando isso acontecer,
@@ -23,7 +24,9 @@ e está registrada como `convention` em `docs/traceability.json`, sem citar
 medição nenhuma, porque não há medição que a sustente.
 
 **O preço, dito por extenso porque um leitor atento o nota:** uma instância é um
-**domínio de falha compartilhado**. O banco cair derruba os dois serviços, o que
+**domínio de falha compartilhado**. O banco cair derruba os três serviços e o
+mediador de uma vez — e o número subiu desde a Fase 1 sem nada na decisão ter
+mudado, o que
 enfraquece o condutor "confiabilidade" do próprio README. A separação física
 fica modelada no passo 6, com o gatilho nominal que a justificaria — escala
 independente, RPO/RTO diferentes por serviço, exigência regulatória de
@@ -34,9 +37,10 @@ residência de dados, ou contenção medida em nível de instância.
 ## O que impõe a fronteira: ausência de `GRANT`, não convenção
 
 ```
-ehr_app         dono de ehr          USAGE em audit       NADA em pharmacy
-pharmacy_app    dono de pharmacy     USAGE em audit       NADA em ehr
-laboratory_app  dono de laboratory   USAGE em audit       —
+ehr_app         dono de ehr          USAGE em audit       NADA em pharmacy, laboratory, saga
+pharmacy_app    dono de pharmacy     USAGE em audit       NADA em ehr, laboratory, saga
+laboratory_app  dono de laboratory   USAGE em audit       NADA em ehr, pharmacy, saga
+saga_app        dono de saga         USAGE em audit       NADA em ehr, pharmacy, laboratory
 readmodel_app   dono de readmodel    USAGE em audit       —
 audit_owner     dono de audit        —                    não é um serviço
 ```
@@ -61,7 +65,7 @@ por um papel que pode atravessar, devolve as linhas.
 
 ## As migrations: uma conexão por arquivo, como o role que o arquivo declara
 
-Nove arquivos, cada um com um cabeçalho `-- apply-as: <role>`, aplicados por um
+Catorze arquivos, cada um com um cabeçalho `-- apply-as: <role>`, aplicados por um
 runner próprio de ~150 linhas. O critério foi declarado antes do código: aplicar
 cada migration **como um role diferente**, e nem `node-pg-migrate` nem `umzug`
 expõem isso sem reescrever a parte que importa. O custo está declarado: sem
@@ -78,6 +82,11 @@ expõem isso sem reescrever a parte que importa. O custo está declarado: sem
 | `006-ehr-messaging.sql` | `ehr_app` | outbox e inbox do Prontuário |
 | `007-pharmacy-fulfilment.sql` | `pharmacy_app` | reserva, dispensação, e o estoque insuficiente da Fase 2 |
 | `008-pharmacy-messaging.sql` | `pharmacy_app` | outbox e inbox da Farmácia |
+| `009-saga-role-and-schema.sql` | `admin` | o role e o schema do mediador — o segundo e último arquivo de superusuário |
+| `010-ehr-saga-log.sql` | `ehr_app` | o fragmento de log de saga do Prontuário |
+| `011-pharmacy-saga-log-and-compensation.sql` | `pharmacy_app` | o fragmento da Farmácia e o estado que a compensação desfaz |
+| `012-saga-orchestration-log.sql` | `saga_app` | o log inteiro do mediador |
+| `013-laboratory-exams-and-reports.sql` | `laboratory_app` | painéis, analitos, exames, laudos e medições |
 
 O ledger do que já foi aplicado vive num schema próprio, escrito pelo `admin`, e
 **nenhum role de aplicação o alcança**: se o `ehr_app` pudesse editá-lo, ele
@@ -198,6 +207,8 @@ deixa de conferir `rolsuper`.
   eventos pendentes: Fase 4, e este passo reabre.
 - **`ALTER DEFAULT PRIVILEGES` para `readmodel`.** Hoje só `audit` tem, porque é
   a única travessia de role que existe. O modelo de leitura cria a segunda.
+- **A auditoria de leitura.** `audit.access_log` existe e está vazia: quem
+  escreveria nela é o gateway, que ainda não existe. Passo 9.
 - **Backup, retenção e particionamento.** Fora de escopo declarado — este não é
   um EHR de verdade, e o README diz isso.
 - **Separação física.** Passo 6, com o gatilho nomeado. Construída: não.
@@ -237,3 +248,54 @@ não negocia.
 **Nenhuma tabela nova tem `DEFAULT now()`.** O instante vem do `Clock`
 injetado, como em toda tabela de domínio deste repositório, e é isso que
 permite a `benchmark/saga-debuggability/results.json` regenerar byte a byte.
+
+---
+
+## O que a Fase 3 acrescentou
+
+**O schema `laboratory` deixou de estar vazio.** O role e a fronteira existiam
+desde a migration 000 — a Fase 0 criou a fronteira de TODOS os serviços de uma
+vez, de propósito, porque criar fronteira depois significa mexer em permissão
+com dado dentro. O que chegou na 013 foram as tabelas, aplicadas por
+`laboratory_app`, sem pedir nenhuma concessão nova.
+
+**Cinco tabelas, e a forma delas é a razão de o GraphQL existir.** `panels` e
+`analytes` são o catálogo; `exams`, `reports` e `measurements` são o que
+acontece. A visão composta de um exame desce cinco níveis — exame → painel →
+analitos, exame → laudo → medições —, e é essa profundidade que uma API REST
+responderia em cinco idas. É também ela que produz o N+1, e é por isso que o
+serviço nasce com DataLoader em vez de ganhá-lo depois.
+
+**`exams.patient_id` é texto e NÃO tem chave estrangeira**, pela mesma razão
+que `ehr.prescriptions.dispensation_id` não tem: a tabela referida está noutro
+schema, sob outro role, que `laboratory_app` não enxerga. O Postgres recusaria
+a referência. A integridade entre serviços deixa de ser do banco, e isso está
+numa coluna e não num parágrafo.
+
+**E é essa coluna que muda a forma do fan-out.** O Laboratório CONHECE o
+paciente; a Farmácia não. Por isso a chamada ao Laboratório não depende da
+resposta do Prontuário e a chamada à Farmácia depende — três requisições em
+duas rodadas, medido em `benchmark/patient-history/`.
+
+**`reports.exam_id` é `UNIQUE`.** "Resultado pronto" é um fato que acontece uma
+vez, e a unicidade é do banco: a aplicação recusa a segunda emissão com nome
+(`ExamAlreadyReported`, depois de um `SELECT ... FOR UPDATE` que serializa duas
+emissões simultâneas), e a restrição é a rede embaixo dela. Um teste tenta o
+`INSERT` direto e assere `23505`.
+
+**`measurements.value`, `analytes.reference_low` e `reference_high` são
+`numeric`**, e saem do driver como TEXTO pela decisão já registrada acima. A
+consequência atravessa até o contrato: o SDL publica esses três campos como
+`String`, e a comparação com a faixa de referência é feita em `bigint`
+escalado, nunca em ponto flutuante. É o único lugar do sistema em que o número
+é um resultado clínico, e `0.1 + 0.2` é o argumento inteiro.
+
+**Nenhuma tabela nova tem `DEFAULT now()`.** `recorded_at` vem do `Clock`
+injetado; `requested_on` e `reported_on` são `date` — dias de calendário que
+vêm do pedido, como `issued_on` da prescrição, porque são fato clínico e não
+carimbo.
+
+**A faxina do banco passou a custar quatro conexões.** `resetToSeed` abre uma
+por role, porque não existe conexão que alcance dois schemas. Eram duas na Fase
+1 e três na Fase 2. O número é gravado no `results.json` do benchmark, e é a
+fronteira aparecendo onde ninguém espera.

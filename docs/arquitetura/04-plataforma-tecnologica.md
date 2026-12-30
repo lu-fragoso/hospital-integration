@@ -1,6 +1,9 @@
 # Passo 4 — Plataforma tecnológica
 
-**Situação: pronto.** Escrito na Fase 0, porque é entrada e não relato.
+**Situação: pronto.** Escrito na Fase 0, porque é entrada e não relato. A
+tabela ganha uma linha a cada fase que instala alguma coisa — e só então, pela
+regra abaixo: dependência declarada sem consumidor é promessa de capacidade que
+o repositório não tem.
 
 Este é o passo que o plano chamava de "resolver as versões antes de escrever a
 fase inteira". A tabela abaixo é o resultado: **o conjunto consistente, com
@@ -22,7 +25,12 @@ tudo instalado e rodando**, e não uma previsão.
 | `dependency-cruiser` | 18.9.1 | Regra de dependência, com fixture negativa |
 | Postgres | **17.12** | `postgres@sha256:84962f84…`, pinado por digest no compose |
 | RabbitMQ | **4.4.2** | `rabbitmq@sha256:6b36488a…`, pinado por digest no compose |
-| `amqplib` | 2.4.5 — **verificado em spike, ainda não instalado** | Ver abaixo |
+| `amqplib` | 2.4.5 — instalado na Fase 1, com o código que o usa | Publish confirmado e consumo com `ack` manual, contra o broker do compose |
+| `kysely` | 0.29.10 | Consulta tipada nos três serviços; migrations continuam SQL à mão |
+| `@apollo/server` | **5.5.5** | Motor do GraphQL do Laboratório, carregado em CommonJS pelo require-hook; o transporte continua sendo `node:http` |
+| `graphql` | **16.16.0** | O esquema é lido do SDL em `packages/contracts/graphql/` no boot |
+| `dataloader` | **2.2.3** | Um conjunto por requisição; o N+1 é provado ligando e desligando o lote sobre a mesma consulta |
+| `ws` | **8.23.4** | O servidor da 4033; os testes esperam por EVENTO, nunca por `sleep` |
 
 **Por que `amqplib` não está no `package.json` deste commit.** Porque nada neste
 commit publica ou consome mensagem. Uma dependência declarada sem consumidor é
@@ -40,7 +48,9 @@ entra na Fase 1, junto com o código que a usa.
 
 | Previsão | Resultado |
 |---|---|
-| **NestJS × TypeScript 7** | **Não exercitada nesta fase.** Não há processo NestJS neste commit. A regra fica de pé para a Fase 1: resolver sem o pacote, **nunca** rebaixar o TypeScript |
+| **NestJS × TypeScript 7** | **Nunca exercitada, e a razão deixou de ser adiamento.** Não há processo NestJS em commit nenhum: a borda HTTP é `node:http` por decisão declarada no passo 5, e a Fase 3 manteve essa decisão ao trazer o GraphQL — o `@apollo/server` entra como motor, não como servidor. A regra continua de pé para o gateway: resolver sem o pacote, **nunca** rebaixar o TypeScript |
+| **`@apollo/server` 5 × TypeScript 7 × CommonJS** | **Resolvida.** O pacote publica build CommonJS e `require('@apollo/server')` funciona sob o require-hook do swc. Os tipos dele passam no `tsc --noEmit` com TS 7.1.2 sem nenhum ajuste |
+| **Gateway de WebSocket registrado por fábrica** | **Não se aplica aqui, e isso está comentado no código.** A armadilha é do contêiner de DI do NestJS — `useFactory` faz o metatype ser a fábrica, nenhum handler é montado e o `upgrade` responde 404. Este repositório não tem contêiner de DI: o servidor da 4033 recebe o hub por parâmetro. O gatilho para a exceção voltar a valer é o gateway nascer sobre NestJS e expor WebSocket |
 | `@swc-node/register` incompatível com TS 7 | **Confirmada, e já contornada.** O require-hook próprio (`tools/swc-register.cjs`) não depende do pacote `typescript` em momento nenhum — é o mesmo arquivo dos repositórios irmãos, com o parágrafo de escopo reescrito |
 | Driver × runner de migration | **Resolvida — runner próprio.** Ver abaixo |
 | `amqplib` × RabbitMQ 4 | **Resolvida em spike.** Funciona |

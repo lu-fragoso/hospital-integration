@@ -21,8 +21,10 @@ import { MIGRATIONS_DIRECTORY } from './migrations-directory.ts'
 import { stripComments } from '../../../scripts/source-scan.ts'
 import {
   resetToSeed,
+  SEEDED_EXAMS,
   SEEDED_PATIENTS,
   SEEDED_PRESCRIPTIONS,
+  SEEDED_REPORTS,
   SEEDED_STOCK,
 } from './fixture.ts'
 import {
@@ -85,6 +87,60 @@ describe('the seeded constants are the ones the migrations write', () => {
     const matches = [...pretend.matchAll(/\('(MED-\d+)',\s*'[^']*',\s*(\d+)\s*[,)]/g)]
     expect(matches).toHaveLength(1)
     expect(matches[0]?.[2]).toBe('7')
+  })
+})
+
+/**
+ * Os pares `(exam_id, status)` que a migration 013 grava, extraídos do TEXTO
+ * dela.
+ *
+ * Mesma defesa de `stockFromMigrations`: `SEEDED_EXAMS` é consumido pela
+ * faxina, e um literal que pudesse divergir da migration faria o `resetToSeed`
+ * restaurar um estado que nunca existiu — sem nada ficar vermelho.
+ */
+function examsFromMigrations(): readonly { examId: string; status: string }[] {
+  const sql = readFileSync(join(MIGRATIONS_DIRECTORY, '013-laboratory-exams-and-reports.sql'), 'utf8')
+  const found: { examId: string; status: string }[] = []
+  for (const match of sql.matchAll(/\('(EXM-\d+)',\s*'[^']*',\s*'[^']*',\s*'([a-z]+)'/g)) {
+    const examId = match[1]
+    const status = match[2]
+    if (examId === undefined || status === undefined) continue
+    found.push({ examId, status })
+  }
+  return found.sort((one, other) => one.examId.localeCompare(other.examId))
+}
+
+describe('the seeded exams are the ones migration 013 writes', () => {
+  it('extracts a floor of rows from the migration text', () => {
+    // Sem o piso, um regex que parasse de casar devolveria lista vazia e a
+    // comparação seguinte seria verde contra nada.
+    expect(examsFromMigrations().length).toBe(SEEDED_EXAMS.length)
+    expect(examsFromMigrations().length).toBeGreaterThanOrEqual(3)
+  })
+
+  it('matches SEEDED_EXAMS pair for pair', () => {
+    expect(examsFromMigrations()).toEqual(
+      [...SEEDED_EXAMS].map((exam) => ({ examId: exam.examId, status: exam.status })),
+    )
+  })
+
+  it('seeds exactly one exam with no report, which is what the push path needs', () => {
+    // `EXM-00002` nasce `collected` de propósito: um seed em que tudo já está
+    // pronto não deixa nada para ficar pronto, e o caminho "resultado pronto"
+    // não teria onde rodar.
+    const collected = SEEDED_EXAMS.filter((exam) => exam.status === 'collected')
+    expect(collected.length).toBeGreaterThanOrEqual(1)
+    expect(SEEDED_REPORTS.length).toBe(
+      SEEDED_EXAMS.filter((exam) => exam.status === 'resulted').length,
+    )
+  })
+
+  it('CONSTRUCTED FAILURE: the extraction notices a changed status', () => {
+    const pretend =
+      "INSERT INTO laboratory.exams VALUES\n  ('EXM-00099', 'PAT-0001', 'PNL-0001', 'resulted', 'x');"
+    const matches = [...pretend.matchAll(/\('(EXM-\d+)',\s*'[^']*',\s*'[^']*',\s*'([a-z]+)'/g)]
+    expect(matches).toHaveLength(1)
+    expect(matches[0]?.[2]).toBe('resulted')
   })
 })
 
@@ -225,15 +281,58 @@ describe('resetToSeed puts the database back where the migrations left it', () =
     await resetToSeed(environment)
   })
 
-  it('needs three connections, with three roles, because no role reaches two schemas', async () => {
+  it('needs four connections, with four roles, because no role reaches two schemas', async () => {
     // Não é trivialidade: é a evidência da §7.3 aparecendo até na faxina, e o
-    // número SUBIU na Fase 2 porque o sistema ganhou um schema — o do
-    // mediador. Cada fronteira nova é mais uma conexão em tudo o que precisa
-    // atravessar o sistema inteiro. O benchmark grava este número no
-    // `results.json`.
+    // número SOBE a cada fronteira nova — dois na Fase 1, três na Fase 2 (o
+    // mediador), quatro na Fase 3 (o Laboratório). Cada fronteira é mais uma
+    // conexão em tudo o que precisa atravessar o sistema inteiro. O benchmark
+    // grava este número no `results.json`.
     const report = await resetToSeed(environment)
-    expect(report.connections).toBe(3)
-    expect(report.roles).toEqual(['ehr_app', 'pharmacy_app', 'saga_app'])
+    expect(report.connections).toBe(4)
+    expect(report.roles).toEqual(['ehr_app', 'pharmacy_app', 'saga_app', 'laboratory_app'])
+    expect(report.connections).toBe(report.roles.length)
+  })
+
+  it('puts the laboratory back where the migration left it, exams and reports', async () => {
+    const laboratory = await connectAs('laboratory_app', environment)
+    try {
+      // Um exame pedido e resultado DEPOIS da migration: é o que uma
+      // demonstração deixa para trás, e é o que a faxina tem de desfazer.
+      await laboratory.query(
+        `INSERT INTO laboratory.exams (id, patient_id, panel_code, status, requested_on, recorded_at)
+         VALUES ('EXM-09999', 'PAT-0001', 'PNL-0001', 'collected', '2026-03-01',
+                 '2026-03-01T00:00:00.000Z')`,
+      )
+      await laboratory.query(
+        "UPDATE laboratory.exams SET status = 'resulted' WHERE id = 'EXM-00002'",
+      )
+      await resetToSeed(environment)
+
+      const exams = await laboratory.query<{ id: string; status: string }>(
+        'SELECT id, status FROM laboratory.exams ORDER BY id',
+      )
+      expect(exams.rows).toEqual(
+        [...SEEDED_EXAMS].map((exam) => ({ id: exam.examId, status: exam.status })),
+      )
+      const reports = await laboratory.query<{ id: string }>(
+        'SELECT id FROM laboratory.reports ORDER BY id',
+      )
+      expect(reports.rows.map((row) => row.id)).toEqual([...SEEDED_REPORTS])
+
+      // As sequências voltam ao ponto do seed: o próximo exame é EXM-00004 e
+      // o próximo laudo é RPT-00002. É isto que permite ao benchmark e à
+      // demonstração publicarem identificadores literais.
+      const next = await laboratory.query<{ exam: string; report: string }>(
+        `SELECT nextval('laboratory.exam_number')::text AS exam,
+                nextval('laboratory.report_number')::text AS report`,
+      )
+      expect(next.rows[0]).toEqual({ exam: '4', report: '2' })
+    } finally {
+      await laboratory.end()
+    }
+    // A sequência foi consumida pela asserção acima; devolve o banco ao seed
+    // para o próximo arquivo da suíte.
+    await resetToSeed(environment)
   })
 
   it('removes what was created and keeps what the migration seeded', async () => {
