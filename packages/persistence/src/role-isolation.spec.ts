@@ -281,6 +281,10 @@ describe('the migration ledger is out of reach of the application roles', () => 
       { filename: '006-ehr-messaging.sql', applied_as: 'ehr_app' },
       { filename: '007-pharmacy-fulfilment.sql', applied_as: 'pharmacy_app' },
       { filename: '008-pharmacy-messaging.sql', applied_as: 'pharmacy_app' },
+      { filename: '009-saga-role-and-schema.sql', applied_as: 'admin' },
+      { filename: '010-ehr-saga-log.sql', applied_as: 'ehr_app' },
+      { filename: '011-pharmacy-saga-log-and-compensation.sql', applied_as: 'pharmacy_app' },
+      { filename: '012-saga-orchestration-log.sql', applied_as: 'saga_app' },
     ])
   })
 })
