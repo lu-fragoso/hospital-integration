@@ -10,7 +10,7 @@ A espinha narrativa começa por um **problema**, não por uma solução. O probl
 é o preço da autonomia de dados, e ele é executável.
 
 ```bash
-docker compose up -d --wait   # Postgres, RabbitMQ, EHR, Farmácia, Laboratório e o mediador
+docker compose up -d --wait   # a plataforma inteira, o Gateway e o Keycloak incluídos
 yarn db:migrate               # uma conexão por migration, como o role que ela declara
 yarn evidence:denied-join     # o problema
 yarn benchmark:patient-history # o problema, medido e versionado
@@ -61,7 +61,7 @@ O CQRS, que é a solução, chega na Fase 4. Até lá o problema fica publicado
 
 ### E a SAGA, nas duas variantes
 
-`yarn demo:saga`, contra os seis containers de pé. **Saída real**, colada de
+`yarn demo:saga`, contra a plataforma de pé. **Saída real**, colada de
 uma execução:
 
 ```
@@ -142,7 +142,7 @@ precisam ser derrubados de fora.
 
 ### E a mesma prescrição, passo a passo, pela coreografia
 
-`yarn demo:prescription`, contra os seis containers de pé. É a MESMA saga
+`yarn demo:prescription`, contra a plataforma de pé. É a MESMA saga
 coreografada da seção acima, narrada passo a passo — quem publica o quê, quem
 consome o quê, e por que a resposta HTTP não espera a Farmácia. Saída real:
 
@@ -498,8 +498,8 @@ na linha dele — há um guarda que a recusa, em `docs/traceability.json`, campo
 | **Inbox com deduplicação** — mensagem de broker e comando gRPC, um mecanismo só | **Construído** |
 | Caminho feliz ponta a ponta, com os serviços em **processos separados** | **Construído** |
 | **`benchmark/patient-history/`** — o custo da autonomia de dados, medido e versionado | **Construído** |
-| Documento de arquitetura, passos 1 a 4, 5 e 7 | **Construído** |
-| `docker compose up --build` com seis containers | **Construído** |
+| Documento de arquitetura, passos 1 a 7, 9 e 10 | **Construído** |
+| `docker compose up --build` com a plataforma inteira: oito serviços de pé, mais o `tls` que termina | **Construído** |
 | **Os quatro passos e as três compensações como unidades nomeadas**, reusadas pelas duas variantes | **Construído** |
 | **Orquestração** — mediador em processo próprio, com log de saga persistido no schema `saga` | **Construído** |
 | **Coreografia** — cada serviço reage a eventos; **nenhum componente conhece a sequência**, imposto por regra de dependência | **Construído** |
@@ -711,7 +711,7 @@ aparecer no diff.
 
 ```bash
 yarn install --immutable
-docker compose up -d --build --wait   # nove containers, as imagens de terceiros por digest
+docker compose up -d --build --wait   # nove serviços: oito de pé e o `tls`, que termina
 yarn db:migrate                       # idempotente; roda de novo sem reaplicar nada
 yarn test                             # inclui os testes contra o banco e o broker de verdade
 yarn build                            # tsc --noEmit sobre todos os workspaces
