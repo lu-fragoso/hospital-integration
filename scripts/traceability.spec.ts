@@ -42,6 +42,7 @@ const readme = readFileSync(join(REPOSITORY_ROOT, 'README.md'), 'utf8')
 const DECISIONS = [
   'domain.prescription',
   'frontend.integration-form',
+  'measurement.latency',
   'persistence.logical-separation',
   'saga.variant-comparison',
   'transport.exam-composed-view.graphql',
@@ -70,10 +71,17 @@ describe('the file lists every decision, including the ones with nothing behind 
     expect([...used].sort()).toEqual([...STATUSES].sort())
   })
 
-  it('has the three decisions with no measurement behind them, with the right status', () => {
+  it('has the decisions with no measurement behind them, with the right status', () => {
     // O ponto do arquivo inteiro. Um `traceability.json` que lista só o que
     // tem lastro é propaganda.
-    expect(document.decisions['saga.variant-comparison']?.status).toBe('unmeasured')
+    // A LINHA DA SAGA SAIU DE `unmeasured` NA FASE 2b, e o arquivo guarda o
+    // que ela era. Deixá-la em "ainda não medido" depois de medida seria a
+    // mentira simétrica da que este guarda existe para impedir.
+    expect(document.decisions['saga.variant-comparison']?.status).toBe('measured-locally')
+    expect(document.decisions['saga.variant-comparison']?.localArtifact).toBe(
+      'benchmark/saga-debuggability/results.json',
+    )
+    expect(document.decisions['measurement.latency']?.status).toBe('unmeasured')
     expect(document.decisions['transport.patient-sync.rest']?.status).toBe('convention')
     expect(document.decisions['persistence.logical-separation']?.status).toBe('convention')
     expect(document.decisions['frontend.integration-form']?.status).toBe('pending-sibling')

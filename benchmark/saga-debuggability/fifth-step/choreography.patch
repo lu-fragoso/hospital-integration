@@ -1,0 +1,800 @@
+diff --git a/apps/ehr/src/coverage-authorisation.ts b/apps/ehr/src/coverage-authorisation.ts
+new file mode 100644
+index 0000000..e5d66a3
+--- /dev/null
++++ b/apps/ehr/src/coverage-authorisation.ts
+@@ -0,0 +1,127 @@
++// A AUTORIZACAO DE COBERTURA - o quinto passo da saga, do lado do Prontuario.
++//
++// Mesma forma dos outros comandos: UMA transacao, e dentro dela o inbox
++// reivindica a chave do passo, o efeito acontece por INSERT/UPDATE guardado, e
++// a linha de outbox com o evento.
++import { sql, type Kysely } from 'kysely'
++import { appendToOutbox, isoUtc, processOnce, type Clock, type IdFactory } from '@hospital/messaging'
++import type { EhrDatabase } from './database.ts'
++import { UnknownPrescription } from './errors.ts'
++import { PAYLOAD_VERSION } from './issue-prescription.ts'
++
++export const AUTHORISE_COVERAGE_CONSUMER = 'ehr.authorise-coverage'
++export const REVOKE_COVERAGE_CONSUMER = 'ehr.revoke-coverage-authorisation'
++
++export interface CoverageDependencies {
++  readonly database: Kysely<EhrDatabase>
++  readonly clock: Clock
++  readonly eventIds: IdFactory
++  readonly authorisationIds: IdFactory
++}
++
++export interface AuthoriseCoverageCommand {
++  readonly sagaId: string
++  readonly prescriptionId: string
++}
++
++export interface RevokeCoverageCommand {
++  readonly sagaId: string
++  readonly authorisationId: string
++}
++
++export async function authoriseCoverage(
++  dependencies: CoverageDependencies,
++  command: AuthoriseCoverageCommand,
++): Promise<{ readonly authorisationId: string; readonly alreadyApplied: boolean }> {
++  return dependencies.database.transaction().execute(async (transaction) => {
++    const existing = await transaction
++      .selectFrom('coverage_authorisations')
++      .select(['id'])
++      .where('saga_id', '=', command.sagaId)
++      .executeTakeFirst()
++    const once = await processOnce(
++      transaction,
++      AUTHORISE_COVERAGE_CONSUMER,
++      command.sagaId + ':AuthoriseCoverage',
++      dependencies.clock,
++      async () => {
++        const prescription = await transaction
++          .selectFrom('prescriptions')
++          .select(['id'])
++          .where('id', '=', command.prescriptionId)
++          .where('saga_id', '=', command.sagaId)
++          .executeTakeFirst()
++        if (prescription === undefined) throw new UnknownPrescription(command.prescriptionId)
++        const authorisationId = await dependencies.authorisationIds.next(transaction)
++        await sql`
++          INSERT INTO coverage_authorisations (id, saga_id, prescription_id, status, recorded_at)
++          VALUES (${authorisationId}, ${command.sagaId}, ${command.prescriptionId}, 'authorised',
++                  ${isoUtc(dependencies.clock.now())}::timestamptz)
++        `.execute(transaction)
++        await appendToOutbox(transaction, {
++          eventId: await dependencies.eventIds.next(transaction),
++          eventType: 'coverage.authorised' as const,
++          correlationId: command.sagaId,
++          occurredAt: isoUtc(dependencies.clock.now()),
++          payloadVersion: PAYLOAD_VERSION,
++          payload: {
++            authorisationId,
++            prescriptionId: command.prescriptionId,
++            reservationId: command.sagaId,
++          },
++        })
++        return authorisationId
++      },
++    )
++    return {
++      authorisationId: once.value ?? (existing?.id as string),
++      alreadyApplied: !once.applied,
++    }
++  })
++}
++
++export async function revokeCoverageAuthorisation(
++  dependencies: CoverageDependencies,
++  command: RevokeCoverageCommand,
++): Promise<{ readonly authorisationId: string; readonly alreadyApplied: boolean }> {
++  return dependencies.database.transaction().execute(async (transaction) => {
++    const once = await processOnce(
++      transaction,
++      REVOKE_COVERAGE_CONSUMER,
++      command.sagaId + ':RevokeCoverageAuthorisation',
++      dependencies.clock,
++      async () => {
++        const revoked = await sql<{ prescription_id: string }>`
++          UPDATE coverage_authorisations
++             SET status = 'revoked'
++           WHERE id = ${command.authorisationId}
++             AND saga_id = ${command.sagaId}
++             AND status = 'authorised'
++          RETURNING prescription_id
++        `.execute(transaction)
++        const row = revoked.rows[0]
++        if (row === undefined) {
++          throw new Error(
++            'coverage authorisation ' + command.authorisationId + ' is not authorised for ' +
++              command.sagaId,
++          )
++        }
++        await appendToOutbox(transaction, {
++          eventId: await dependencies.eventIds.next(transaction),
++          eventType: 'coverage.authorisation.revoked' as const,
++          correlationId: command.sagaId,
++          occurredAt: isoUtc(dependencies.clock.now()),
++          payloadVersion: PAYLOAD_VERSION,
++          payload: {
++            authorisationId: command.authorisationId,
++            prescriptionId: row.prescription_id,
++            reservationId: command.sagaId,
++            reason: 'the saga is compensating',
++          },
++        })
++        return command.authorisationId
++      },
++    )
++    return { authorisationId: command.authorisationId, alreadyApplied: !once.applied }
++  })
++}
+diff --git a/apps/ehr/src/database.ts b/apps/ehr/src/database.ts
+index cfd4f35..680d360 100644
+--- a/apps/ehr/src/database.ts
++++ b/apps/ehr/src/database.ts
+@@ -116,6 +116,15 @@ export interface EhrDatabase {
+   health_plan_coverage: HealthPlanCoverageTable
+   prescriptions: PrescriptionsTable
+   prescription_items: PrescriptionItemsTable
++  coverage_authorisations: CoverageAuthorisationsTable
++}
++
++export interface CoverageAuthorisationsTable {
++  id: string
++  saga_id: string
++  prescription_id: string
++  status: string
++  recorded_at: Date
+ }
+ 
+ export interface EhrConnection {
+diff --git a/apps/ehr/src/http-server.ts b/apps/ehr/src/http-server.ts
+index da0e396..1d4afeb 100644
+--- a/apps/ehr/src/http-server.ts
++++ b/apps/ehr/src/http-server.ts
+@@ -41,6 +41,11 @@ import {
+   markPrescriptionUnfulfilled,
+   type OutcomeDependencies,
+ } from './fulfilment-commands.ts'
++import {
++  authoriseCoverage,
++  revokeCoverageAuthorisation,
++  type CoverageDependencies,
++} from './coverage-authorisation.ts'
+ import {
+   issuePrescription,
+   type IssueDependencies,
+@@ -98,6 +103,8 @@ export const SAGA_STEP_ROUTES: Readonly<Record<string, StepName>> = {
+   'POST /prescriptions': 'CreatePrescription',
+   'POST /prescriptions/:id/fulfilment': 'MarkPrescriptionFulfilled',
+   'POST /prescriptions/:id/unfulfilment': 'MarkPrescriptionUnfulfilled',
++  'POST /prescriptions/:id/coverage': 'AuthoriseCoverage',
++  'POST /coverage/:id/revocation': 'RevokeCoverageAuthorisation',
+ }
+ 
+ export function stepOfEhrRoute(route: { method: string; path: string }): StepName | null {
+@@ -157,6 +164,7 @@ export function parseIssueCommand(raw: unknown): IssuePrescriptionCommand {
+ export interface EhrRouteDependencies {
+   readonly database: Kysely<EhrDatabase>
+   readonly issue: IssueDependencies
++  readonly coverage: CoverageDependencies
+   readonly outcomes: OutcomeDependencies
+   readonly patientIds: IdFactory
+   readonly clock: Clock
+@@ -261,6 +269,36 @@ export function ehrRoutes(dependencies: EhrRouteDependencies): readonly Route[]
+         }
+       },
+     },
++    {
++      // S2.5, COMO COMANDO.
++      method: 'POST',
++      path: '/prescriptions/:id/coverage',
++      handler: async (request) => {
++        const body = requireObject(request.body, 'body')
++        return {
++          status: 200,
++          body: await authoriseCoverage(dependencies.coverage, {
++            sagaId: requireString(body['sagaId'], 'body.sagaId'),
++            prescriptionId: request.params['id'] ?? '',
++          }),
++        }
++      },
++    },
++    {
++      // A compensacao de S2.5, como comando.
++      method: 'POST',
++      path: '/coverage/:id/revocation',
++      handler: async (request) => {
++        const body = requireObject(request.body, 'body')
++        return {
++          status: 200,
++          body: await revokeCoverageAuthorisation(dependencies.coverage, {
++            sagaId: requireString(body['sagaId'], 'body.sagaId'),
++            authorisationId: request.params['id'] ?? '',
++          }),
++        }
++      },
++    },
+     {
+       method: 'POST',
+       path: '/internal/messaging/pump',
+diff --git a/apps/ehr/src/saga-port.ts b/apps/ehr/src/saga-port.ts
+index 2ed55e5..bc1dbfc 100644
+--- a/apps/ehr/src/saga-port.ts
++++ b/apps/ehr/src/saga-port.ts
+@@ -21,6 +21,11 @@ import {
+   markPrescriptionUnfulfilled,
+   type OutcomeDependencies,
+ } from './fulfilment-commands.ts'
++import {
++  authoriseCoverage,
++  revokeCoverageAuthorisation,
++  type CoverageDependencies,
++} from './coverage-authorisation.ts'
+ import { PrescriptionNotPending, UnknownPrescription } from './errors.ts'
+ import type { StepName } from '@hospital/saga'
+ 
+@@ -35,7 +40,10 @@ function asStepFailure(step: StepName, error: unknown): never {
+   throw error
+ }
+ 
+-export function ehrSagaPort(dependencies: OutcomeDependencies): EhrPort {
++export function ehrSagaPort(
++  dependencies: OutcomeDependencies,
++  coverage: CoverageDependencies,
++): EhrPort {
+   return {
+     createPrescription: () => {
+       throw new StepNotOwnedByThisService(
+@@ -57,5 +65,20 @@ export function ehrSagaPort(dependencies: OutcomeDependencies): EhrPort {
+         return asStepFailure('MarkPrescriptionUnfulfilled', error)
+       }
+     },
++    authoriseCoverage: async (command) => {
++      try {
++        const outcome = await authoriseCoverage(coverage, command)
++        return { authorisationId: outcome.authorisationId }
++      } catch (error) {
++        return asStepFailure('AuthoriseCoverage', error)
++      }
++    },
++    revokeCoverageAuthorisation: async (command) => {
++      try {
++        await revokeCoverageAuthorisation(coverage, command)
++      } catch (error) {
++        return asStepFailure('RevokeCoverageAuthorisation', error)
++      }
++    },
+   }
+ }
+diff --git a/apps/ehr/src/service.ts b/apps/ehr/src/service.ts
+index e90ea7a..6cfb380 100644
+--- a/apps/ehr/src/service.ts
++++ b/apps/ehr/src/service.ts
+@@ -50,6 +50,7 @@ import { openEhrDatabase, type EhrDatabase } from './database.ts'
+ import { ehrRoutes, stepOfEhrRoute, translateEhrError } from './http-server.ts'
+ import { ehrSagaQueue, EHR_SAGA_CONSUMER } from './saga-reactions.ts'
+ import { ehrSagaPort } from './saga-port.ts'
++import type { CoverageDependencies } from './coverage-authorisation.ts'
+ import type { OutcomeDependencies } from './fulfilment-commands.ts'
+ import type { IssueDependencies } from './issue-prescription.ts'
+ 
+@@ -116,6 +117,13 @@ export async function startEhr(
+ 
+   const outcomes: OutcomeDependencies = { database: connection.database, clock, eventIds }
+ 
++  const coverage: CoverageDependencies = {
++    database: connection.database,
++    clock,
++    eventIds,
++    authorisationIds: new SequenceIdFactory('coverage_number', 'COV-', 5),
++  }
++
+   // O PLANO DE INJEÇÃO DE FALHA DESTE PROCESSO. Um só, consultado por DOIS
+   // limites de transporte: o gancho `beforeHandler` do servidor JSON (como o
+   // mediador chega aqui) e o middleware do consumidor AMQP (como a coreografia
+@@ -123,7 +131,7 @@ export async function startEhr(
+   const faultPlan = new FaultPlan(faultInjectionEnabledIn(environment))
+   const invoke: StepInvocation = faultInjectingStepInvocation(
+     faultPlan,
+-    directInvocation(ehrLocalPorts(ehrSagaPort(outcomes))),
++    directInvocation(ehrLocalPorts(ehrSagaPort(outcomes, coverage))),
+   )
+ 
+   const relay = new OutboxRelay(connection.database, broker.publisher(), clock)
+@@ -143,7 +151,7 @@ export async function startEhr(
+ 
+   const httpServer: Server = createJsonServer({
+     routes: [
+-      ...ehrRoutes({ database: connection.database, issue, outcomes, patientIds, clock, pump }),
++      ...ehrRoutes({ database: connection.database, issue, coverage, outcomes, patientIds, clock, pump }),
+       ...faultInjectionRoutes(faultPlan),
+     ],
+     translateError: translateEhrError,
+diff --git a/apps/orchestrator/src/remote-ports.ts b/apps/orchestrator/src/remote-ports.ts
+index 7a93084..82bf1b9 100644
+--- a/apps/orchestrator/src/remote-ports.ts
++++ b/apps/orchestrator/src/remote-ports.ts
+@@ -153,5 +153,26 @@ export function remoteEhrPort(baseUrl: string): EhrPort {
+       )
+       if (outcome.status !== 200) translateHttp('MarkPrescriptionUnfulfilled', outcome)
+     },
++    authoriseCoverage: async (command) => {
++      const outcome = await post(
++        baseUrl,
++        `/prescriptions/${encodeURIComponent(command.prescriptionId)}/coverage`,
++        { sagaId: command.sagaId },
++      )
++      if (outcome.status !== 200) translateHttp('AuthoriseCoverage', outcome)
++      const body = outcome.body as { authorisationId?: unknown }
++      if (typeof body.authorisationId !== 'string') {
++        throw new EhrCommandUnavailable('AuthoriseCoverage', 'the answer carried no authorisation id')
++      }
++      return { authorisationId: body.authorisationId }
++    },
++    revokeCoverageAuthorisation: async (command) => {
++      const outcome = await post(
++        baseUrl,
++        `/coverage/${encodeURIComponent(command.authorisationId)}/revocation`,
++        { sagaId: command.sagaId },
++      )
++      if (outcome.status !== 200) translateHttp('RevokeCoverageAuthorisation', outcome)
++    },
+   }
+ }
+diff --git a/packages/contracts/index.ts b/packages/contracts/index.ts
+index 5d5bc9f..855f087 100644
+--- a/packages/contracts/index.ts
++++ b/packages/contracts/index.ts
+@@ -28,6 +28,9 @@ export {
+   EXCHANGE,
+   parseDispensationCancelled,
+   parseDispensationConfirmed,
++  parseCoverageAuthorisationFailed,
++  parseCoverageAuthorisationRevoked,
++  parseCoverageAuthorised,
+   parseDispensationFailed,
+   parsePrescriptionCreated,
+   parsePrescriptionFulfilled,
+@@ -40,6 +43,9 @@ export {
+   routingKeyOf,
+   type DispensationCancelled,
+   type DispensationConfirmed,
++  type CoverageAuthorisationFailed,
++  type CoverageAuthorisationRevoked,
++  type CoverageAuthorised,
+   type DispensationFailed,
+   type EventType,
+   type PrescriptionCreated,
+diff --git a/packages/contracts/src/events.ts b/packages/contracts/src/events.ts
+index 2745d48..cebbf17 100644
+--- a/packages/contracts/src/events.ts
++++ b/packages/contracts/src/events.ts
+@@ -59,6 +59,9 @@ export const EVENT_TYPES = [
+   'dispensation.cancelled',
+   'reservation.released',
+   'prescription.unfulfilled',
++  'coverage.authorised',
++  'coverage.authorisation.failed',
++  'coverage.authorisation.revoked',
+   'saga.compensation.failed',
+ ] as const
+ 
+@@ -159,6 +162,56 @@ export function parseDispensationConfirmed(
+   }))
+ }
+ 
++export interface CoverageAuthorised {
++  readonly authorisationId: string
++  readonly prescriptionId: string
++  readonly reservationId: string
++}
++
++export interface CoverageAuthorisationRevoked {
++  readonly authorisationId: string
++  readonly prescriptionId: string
++  readonly reservationId: string
++  readonly reason: string
++}
++
++export interface CoverageAuthorisationFailed {
++  readonly prescriptionId: string
++  readonly reservationId: string
++  readonly reason: string
++}
++
++export function parseCoverageAuthorisationFailed(
++  raw: unknown,
++): EventEnvelope<'coverage.authorisation.failed', CoverageAuthorisationFailed> {
++  return parseEnvelope(raw, 'coverage.authorisation.failed', (payload) => ({
++    prescriptionId: requireString(payload['prescriptionId'], 'payload.prescriptionId'),
++    reservationId: requireString(payload['reservationId'], 'payload.reservationId'),
++    reason: requireString(payload['reason'], 'payload.reason'),
++  }))
++}
++
++export function parseCoverageAuthorised(
++  raw: unknown,
++): EventEnvelope<'coverage.authorised', CoverageAuthorised> {
++  return parseEnvelope(raw, 'coverage.authorised', (payload) => ({
++    authorisationId: requireString(payload['authorisationId'], 'payload.authorisationId'),
++    prescriptionId: requireString(payload['prescriptionId'], 'payload.prescriptionId'),
++    reservationId: requireString(payload['reservationId'], 'payload.reservationId'),
++  }))
++}
++
++export function parseCoverageAuthorisationRevoked(
++  raw: unknown,
++): EventEnvelope<'coverage.authorisation.revoked', CoverageAuthorisationRevoked> {
++  return parseEnvelope(raw, 'coverage.authorisation.revoked', (payload) => ({
++    authorisationId: requireString(payload['authorisationId'], 'payload.authorisationId'),
++    prescriptionId: requireString(payload['prescriptionId'], 'payload.prescriptionId'),
++    reservationId: requireString(payload['reservationId'], 'payload.reservationId'),
++    reason: requireString(payload['reason'], 'payload.reason'),
++  }))
++}
++
+ export function parsePrescriptionFulfilled(
+   raw: unknown,
+ ): EventEnvelope<'prescription.fulfilled', PrescriptionFulfilled> {
+@@ -185,6 +238,11 @@ export interface StockReservationFailed {
+ export interface DispensationFailed {
+   readonly reservationId: string
+   readonly prescriptionId: string
++  // O passo que compensa a autorizacao de cobertura roda no PRONTUARIO, e ele
++  // precisa deste identificador. A Farmacia nao faz nada com ele: ela o
++  // recebeu em `coverage.authorised` e o devolve aqui, porque na coreografia
++  // o que nao viaja no payload nao existe.
++  readonly authorisationId: string
+   readonly reason: string
+ }
+ 
+@@ -225,6 +283,7 @@ export function parseDispensationFailed(
+   return parseEnvelope(raw, 'dispensation.failed', (payload) => ({
+     reservationId: requireString(payload['reservationId'], 'payload.reservationId'),
+     prescriptionId: requireString(payload['prescriptionId'], 'payload.prescriptionId'),
++    authorisationId: requireString(payload['authorisationId'], 'payload.authorisationId'),
+     reason: requireString(payload['reason'], 'payload.reason'),
+   }))
+ }
+diff --git a/packages/persistence/migrations/013-ehr-coverage-authorisation.sql b/packages/persistence/migrations/013-ehr-coverage-authorisation.sql
+new file mode 100644
+index 0000000..24f379e
+--- /dev/null
++++ b/packages/persistence/migrations/013-ehr-coverage-authorisation.sql
+@@ -0,0 +1,17 @@
++-- apply-as: ehr_app
++--
++-- A AUTORIZACAO DE COBERTURA - o estado do quinto passo da saga.
++--
++-- Uma linha por saga, com o status que a compensacao desfaz. Sem DEFAULT
++-- now(): o instante vem do Clock injetado, como em toda tabela de dominio
++-- deste repositorio.
++
++CREATE TABLE ehr.coverage_authorisations (
++  id              text PRIMARY KEY,
++  saga_id         text NOT NULL UNIQUE,
++  prescription_id text NOT NULL REFERENCES ehr.prescriptions (id),
++  status          text NOT NULL CHECK (status IN ('authorised', 'revoked')),
++  recorded_at     timestamptz NOT NULL
++);
++
++CREATE SEQUENCE ehr.coverage_number;
+diff --git a/packages/saga/choreography/ehr-reactions.ts b/packages/saga/choreography/ehr-reactions.ts
+index c511475..7d77947 100644
+--- a/packages/saga/choreography/ehr-reactions.ts
++++ b/packages/saga/choreography/ehr-reactions.ts
+@@ -24,15 +24,58 @@
+ // nome. O custo fica onde ele é, e vai para o ADR-002.
+ import {
+   parseDispensationConfirmed,
++  parseDispensationFailed,
+   parseReservationReleased,
+   parseStockReservationFailed,
++  parseStockReserved,
+ } from '@hospital/contracts'
+ import { emptyContext, type PrescriptionSagaContext } from '../context.ts'
++import { AuthoriseCoverage } from '../steps/authorise-coverage.ts'
+ import { MarkPrescriptionFulfilled } from '../steps/mark-prescription-fulfilled.ts'
++import { RevokeCoverageAuthorisation } from '../steps/revoke-coverage-authorisation.ts'
+ import { MarkPrescriptionUnfulfilled } from '../steps/mark-prescription-unfulfilled.ts'
+ import type { Reaction } from './saga-consumer.ts'
+ 
+ export const EHR_REACTIONS: readonly Reaction[] = [
++  {
++    // S2.5: a reserva ficou de pe, e agora o plano autoriza.
++    event: 'stock.reserved',
++    step: AuthoriseCoverage,
++    contextOf: (body: unknown): PrescriptionSagaContext => {
++      const event = parseStockReserved(body)
++      return {
++        ...emptyContext(event.correlationId),
++        prescriptionId: event.payload.prescriptionId,
++        reservationId: event.payload.reservationId,
++        lines: event.payload.lines,
++      }
++    },
++    onExhausted: {
++      kind: 'publish',
++      eventType: 'coverage.authorisation.failed',
++      payload: (context, reason) => ({
++        prescriptionId: context.prescriptionId,
++        reservationId: context.reservationId,
++        reason,
++      }),
++    },
++  },
++  {
++    // A compensacao de S2.5, acionada pela recusa da dispensacao.
++    event: 'dispensation.failed',
++    step: RevokeCoverageAuthorisation,
++    contextOf: (body: unknown): PrescriptionSagaContext => {
++      const event = parseDispensationFailed(body)
++      return {
++        ...emptyContext(event.correlationId),
++        prescriptionId: event.payload.prescriptionId,
++        reservationId: event.payload.reservationId,
++        coverageAuthorisationId: event.payload.authorisationId,
++        reason: event.payload.reason,
++      }
++    },
++    onExhausted: { kind: 'dead-letter' },
++  },
+   {
+     event: 'dispensation.confirmed',
+     step: MarkPrescriptionFulfilled,
+diff --git a/packages/saga/choreography/pharmacy-reactions.ts b/packages/saga/choreography/pharmacy-reactions.ts
+index 7d86fa6..e0d9f52 100644
+--- a/packages/saga/choreography/pharmacy-reactions.ts
++++ b/packages/saga/choreography/pharmacy-reactions.ts
+@@ -16,11 +16,12 @@
+ // descreveriam a sequência inteira, e o arquivo que os importasse saberia
+ // tudo o que a orquestração sabe. Cada serviço carrega a sua tabela.
+ import {
++  parseCoverageAuthorisationFailed,
++  parseCoverageAuthorisationRevoked,
++  parseCoverageAuthorised,
+   parseDispensationCancelled,
+-  parseDispensationFailed,
+   parsePrescriptionCreated,
+   parsePrescriptionFulfilmentFailed,
+-  parseStockReserved,
+ } from '@hospital/contracts'
+ import { emptyContext, type PrescriptionSagaContext } from '../context.ts'
+ import { CancelDispensation } from '../steps/cancel-dispensation.ts'
+@@ -48,15 +49,18 @@ export const PHARMACY_REACTIONS: readonly Reaction[] = [
+     },
+   },
+   {
+-    event: 'stock.reserved',
++    // O GATILHO MUDOU. Era `stock.reserved`; passou a ser `coverage.authorised`,
++    // porque um passo novo entrou entre os dois. A Farmacia nao ganhou
++    // responsabilidade nenhuma — ela so passou a esperar outro fato.
++    event: 'coverage.authorised',
+     step: ConfirmDispensation,
+     contextOf: (body: unknown): PrescriptionSagaContext => {
+-      const event = parseStockReserved(body)
++      const event = parseCoverageAuthorised(body)
+       return {
+         ...emptyContext(event.correlationId),
+         prescriptionId: event.payload.prescriptionId,
+         reservationId: event.payload.reservationId,
+-        lines: event.payload.lines,
++        coverageAuthorisationId: event.payload.authorisationId,
+       }
+     },
+     onExhausted: {
+@@ -65,6 +69,8 @@ export const PHARMACY_REACTIONS: readonly Reaction[] = [
+       payload: (context, reason) => ({
+         reservationId: context.reservationId,
+         prescriptionId: context.prescriptionId,
++        // Devolvido ao Prontuario sem que a Farmacia faca nada com ele.
++        authorisationId: context.coverageAuthorisationId,
+         reason,
+       }),
+     },
+@@ -83,6 +89,22 @@ export const PHARMACY_REACTIONS: readonly Reaction[] = [
+     },
+     onExhausted: { kind: 'dead-letter' },
+   },
++  {
++    // A reserva tambem e solta quando a AUTORIZACAO falha: um gatilho novo,
++    // para um passo que ja existia.
++    event: 'coverage.authorisation.failed',
++    step: ReleaseReservation,
++    contextOf: (body: unknown): PrescriptionSagaContext => {
++      const event = parseCoverageAuthorisationFailed(body)
++      return {
++        ...emptyContext(event.correlationId),
++        prescriptionId: event.payload.prescriptionId,
++        reservationId: event.payload.reservationId,
++        reason: event.payload.reason,
++      }
++    },
++    onExhausted: { kind: 'dead-letter' },
++  },
+   {
+     event: 'dispensation.cancelled',
+     step: ReleaseReservation,
+@@ -98,14 +120,18 @@ export const PHARMACY_REACTIONS: readonly Reaction[] = [
+     onExhausted: { kind: 'dead-letter' },
+   },
+   {
+-    event: 'dispensation.failed',
++    // O SEGUNDO GATILHO QUE MUDOU. Era `dispensation.failed`; agora a reserva
++    // so e solta DEPOIS de a autorizacao ser revogada, porque a compensacao
++    // desfaz na ordem inversa.
++    event: 'coverage.authorisation.revoked',
+     step: ReleaseReservation,
+     contextOf: (body: unknown): PrescriptionSagaContext => {
+-      const event = parseDispensationFailed(body)
++      const event = parseCoverageAuthorisationRevoked(body)
+       return {
+         ...emptyContext(event.correlationId),
+         prescriptionId: event.payload.prescriptionId,
+         reservationId: event.payload.reservationId,
++        coverageAuthorisationId: event.payload.authorisationId,
+         reason: event.payload.reason,
+       }
+     },
+diff --git a/packages/saga/context.ts b/packages/saga/context.ts
+index b213461..9721151 100644
+--- a/packages/saga/context.ts
++++ b/packages/saga/context.ts
+@@ -30,9 +30,11 @@ import { ContractViolation, type PrescriptionLineContract } from '@hospital/cont
+ export const STEP_NAMES = [
+   'CreatePrescription',
+   'ReserveStock',
++  'AuthoriseCoverage',
+   'ConfirmDispensation',
+   'MarkPrescriptionFulfilled',
+   'CancelDispensation',
++  'RevokeCoverageAuthorisation',
+   'ReleaseReservation',
+   'MarkPrescriptionUnfulfilled',
+ ] as const
+@@ -143,6 +145,7 @@ export interface PrescriptionSagaContext {
+   /** O que S2 precisa reservar. Vem do pedido ou do evento `prescription.created`. */
+   readonly lines: readonly PrescriptionLineContract[] | null
+   readonly reservationId: string | null
++  readonly coverageAuthorisationId: string | null
+   readonly dispensationId: string | null
+   /** Por que a saga está compensando. Diagnóstico, nunca entrada de decisão. */
+   readonly reason: string | null
+@@ -158,6 +161,7 @@ export function emptyContext(sagaId: string): PrescriptionSagaContext {
+     prescriptionId: null,
+     lines: null,
+     reservationId: null,
++    coverageAuthorisationId: null,
+     dispensationId: null,
+     reason: null,
+   }
+diff --git a/packages/saga/index.ts b/packages/saga/index.ts
+index df9209d..44cc5fb 100644
+--- a/packages/saga/index.ts
++++ b/packages/saga/index.ts
+@@ -50,6 +50,8 @@ export { withPatch, type SagaStep, type StepKind } from './steps/step.ts'
+ export { catalogueOfSteps, serviceOf, stepNamed } from './steps/catalogue.ts'
+ export { CreatePrescription } from './steps/create-prescription.ts'
+ export { ReserveStock } from './steps/reserve-stock.ts'
++export { AuthoriseCoverage } from './steps/authorise-coverage.ts'
++export { RevokeCoverageAuthorisation } from './steps/revoke-coverage-authorisation.ts'
+ export { ConfirmDispensation } from './steps/confirm-dispensation.ts'
+ export { MarkPrescriptionFulfilled } from './steps/mark-prescription-fulfilled.ts'
+ export { CancelDispensation } from './steps/cancel-dispensation.ts'
+diff --git a/packages/saga/ports.ts b/packages/saga/ports.ts
+index a8390ee..9df8baa 100644
+--- a/packages/saga/ports.ts
++++ b/packages/saga/ports.ts
+@@ -37,6 +37,14 @@ export interface EhrPort {
+     readonly prescriptionId: string
+     readonly reason: string
+   }): Promise<void>
++  authoriseCoverage(command: {
++    readonly sagaId: string
++    readonly prescriptionId: string
++  }): Promise<{ readonly authorisationId: string }>
++  revokeCoverageAuthorisation(command: {
++    readonly sagaId: string
++    readonly authorisationId: string
++  }): Promise<void>
+ }
+ 
+ export interface PharmacyPort {
+@@ -95,6 +103,8 @@ function refusingEhrPort(service: string): EhrPort {
+     createPrescription: () => refuse('createPrescription'),
+     markPrescriptionFulfilled: () => refuse('markPrescriptionFulfilled'),
+     markPrescriptionUnfulfilled: () => refuse('markPrescriptionUnfulfilled'),
++    authoriseCoverage: () => refuse('authoriseCoverage'),
++    revokeCoverageAuthorisation: () => refuse('revokeCoverageAuthorisation'),
+   }
+ }
+ 
+diff --git a/packages/saga/steps/authorise-coverage.ts b/packages/saga/steps/authorise-coverage.ts
+new file mode 100644
+index 0000000..b3074e9
+--- /dev/null
++++ b/packages/saga/steps/authorise-coverage.ts
+@@ -0,0 +1,21 @@
++// S2.5 — O PLANO DE SAÚDE AUTORIZA A DISPENSAÇÃO.
++//
++// Inserido ENTRE S2 e S3 pela experiência do quinto passo: as unidades já
++// estão reservadas, e a dispensação só pode ser confirmada depois de o plano
++// autorizar a cobertura.
++import { required, type PrescriptionSagaContext, type SagaContextPatch } from '../context.ts'
++import type { SagaPorts } from '../ports.ts'
++import type { SagaStep } from './step.ts'
++
++export const AuthoriseCoverage: SagaStep = {
++  name: 'AuthoriseCoverage',
++  kind: 'forward',
++  service: 'ehr',
++  async execute(ports: SagaPorts, context: PrescriptionSagaContext): Promise<SagaContextPatch> {
++    const authorised = await ports.ehr.authoriseCoverage({
++      sagaId: context.sagaId,
++      prescriptionId: required(context.prescriptionId, 'AuthoriseCoverage', 'the prescription id'),
++    })
++    return { coverageAuthorisationId: authorised.authorisationId }
++  },
++}
+diff --git a/packages/saga/steps/catalogue.ts b/packages/saga/steps/catalogue.ts
+index ade448b..515d5da 100644
+--- a/packages/saga/steps/catalogue.ts
++++ b/packages/saga/steps/catalogue.ts
+@@ -20,12 +20,14 @@
+ // ser lidos por quem só tem o nome na mão, por exemplo depois de ler uma linha
+ // do log de saga.
+ import { STEP_NAMES, type StepName } from '../context.ts'
++import { AuthoriseCoverage } from './authorise-coverage.ts'
+ import { CancelDispensation } from './cancel-dispensation.ts'
+ import { ConfirmDispensation } from './confirm-dispensation.ts'
+ import { CreatePrescription } from './create-prescription.ts'
+ import { MarkPrescriptionFulfilled } from './mark-prescription-fulfilled.ts'
+ import { MarkPrescriptionUnfulfilled } from './mark-prescription-unfulfilled.ts'
+ import { ReleaseReservation } from './release-reservation.ts'
++import { RevokeCoverageAuthorisation } from './revoke-coverage-authorisation.ts'
+ import { ReserveStock } from './reserve-stock.ts'
+ import type { StepService } from '../ports.ts'
+ import type { SagaStep } from './step.ts'
+@@ -33,9 +35,11 @@ import type { SagaStep } from './step.ts'
+ const CATALOGUE: ReadonlyMap<StepName, SagaStep> = new Map<StepName, SagaStep>([
+   ['CreatePrescription', CreatePrescription],
+   ['ReserveStock', ReserveStock],
++  ['AuthoriseCoverage', AuthoriseCoverage],
+   ['ConfirmDispensation', ConfirmDispensation],
+   ['MarkPrescriptionFulfilled', MarkPrescriptionFulfilled],
+   ['CancelDispensation', CancelDispensation],
++  ['RevokeCoverageAuthorisation', RevokeCoverageAuthorisation],
+   ['ReleaseReservation', ReleaseReservation],
+   ['MarkPrescriptionUnfulfilled', MarkPrescriptionUnfulfilled],
+ ])
+diff --git a/packages/saga/steps/revoke-coverage-authorisation.ts b/packages/saga/steps/revoke-coverage-authorisation.ts
+new file mode 100644
+index 0000000..ff78300
+--- /dev/null
++++ b/packages/saga/steps/revoke-coverage-authorisation.ts
+@@ -0,0 +1,21 @@
++// A COMPENSAÇÃO DE S2.5 — a autorização de cobertura é revogada.
++import { required, type PrescriptionSagaContext, type SagaContextPatch } from '../context.ts'
++import type { SagaPorts } from '../ports.ts'
++import type { SagaStep } from './step.ts'
++
++export const RevokeCoverageAuthorisation: SagaStep = {
++  name: 'RevokeCoverageAuthorisation',
++  kind: 'compensation',
++  service: 'ehr',
++  async execute(ports: SagaPorts, context: PrescriptionSagaContext): Promise<SagaContextPatch> {
++    await ports.ehr.revokeCoverageAuthorisation({
++      sagaId: context.sagaId,
++      authorisationId: required(
++        context.coverageAuthorisationId,
++        'RevokeCoverageAuthorisation',
++        'the coverage authorisation id',
++      ),
++    })
++    return {}
++  },
++}

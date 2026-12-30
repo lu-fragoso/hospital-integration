@@ -112,6 +112,8 @@ export function findMismatches(
 export const PROSE_FILES = [
   'README.md',
   'benchmark/patient-history/README.md',
+  'benchmark/saga-debuggability/README.md',
+  'docs/adr-002-orquestracao-ou-coreografia.md',
   'docs/arquitetura/index.md',
   'docs/arquitetura/01-visualizacao-de-negocio.md',
   'docs/arquitetura/02-condutores-arquiteturais.md',
@@ -141,7 +143,7 @@ export function readProseFiles(repositoryRoot: string): readonly ProseFile[] {
  * âncoras e o guarda ficaria verde sem ter lido nada — e `prose-guard.spec.ts`
  * pina a contagem exata por arquivo justamente para que isso fique vermelho.
  */
-export const LOCAL_RESULTS = ['patient-history'] as const
+export const LOCAL_RESULTS = ['patient-history', 'saga-debuggability'] as const
 
 export function readLocalResults(repositoryRoot: string): Record<string, unknown> {
   const results: Record<string, unknown> = {}

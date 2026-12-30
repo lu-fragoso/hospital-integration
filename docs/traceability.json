@@ -156,11 +156,46 @@
     },
     "saga.variant-comparison": {
       "decision": "Orchestration and choreography are compared by debuggability, not by adjective",
-      "status": "unmeasured",
+      "status": "measured-locally",
       "rationale": "a metrica da §7.2: passos para rastrear uma saga falha, e quem precisa conhecer quem",
-      "plannedArtifact": "benchmark/saga-debuggability/results.json",
-      "plannedPhase": "Fase 2",
+      "localArtifact": "benchmark/saga-debuggability/results.json",
+      "measuredInPhase": "Fase 2",
+      "supersedes": {
+        "wasStatus": "unmeasured",
+        "note": "A Fase 2a construiu a maquina e NAO a mediu, e a linha ficou em 'ainda nao medido' de proposito. A Fase 2b mediu: dez cenarios de compensacao, uma execucao falha por variante, e o quinto passo executado em duas branches descartaveis com git diff --numstat. A mudanca de status fica registrada aqui em vez de acontecer em silencio."
+      },
+      "caveats": {
+        "oneExecutionPerVariant": {
+          "text": "a medicao e sobre UMA execucao falha por variante, a linha S4, que e a mais longa. Outras linhas da matriz produziriam outros numeros, e os menores seriam favoraveis as duas",
+          "path": null,
+          "value": null
+        },
+        "fifthStepDependsOnTheStep": {
+          "text": "servicesChangedToAddStep depende do passo escolhido e do lugar em que ele entra. Um passo apendado no fim empataria; o passo medido foi inserido no MEIO, entre S2 e S3, e isso esta declarado no artefato",
+          "path": null,
+          "value": null
+        },
+        "edgesDoNotSeparate": {
+          "text": "edges.whoKnowsWhom difere por UMA aresta e nao sustenta conclusao nenhuma. O que separa as duas e onde a fiacao mora: um componente contra dois, e nenhum dos dois com a saga inteira",
+          "path": null,
+          "value": null
+        },
+        "nothingAboutTime": {
+          "text": "nenhum milissegundo entra no artefato. 'Depuravel' aqui significa quantos lugares e preciso abrir, nunca quao rapido",
+          "path": null,
+          "value": null
+        }
+      },
       "readmeMarker": "traceability:saga.variant-comparison"
+    },
+    "measurement.latency": {
+      "decision": "Latency is not measured anywhere in this portfolio, and no justification here may lean on it",
+      "status": "unmeasured",
+      "rationale": "a palavra 'latencia' saiu da justificativa do gRPC na Fase 0 por nao ter lastro; o gatilho para repo-la fica registrado aqui em vez de na memoria de quem escreveu",
+      "plannedArtifact": "benchmark/latency/results.json",
+      "plannedPhase": "Fase 6, e opcional ate la",
+      "whyItIsNotMeasuredYet": "latencia e genuinamente nao-deterministica, e o plano trata o artefato dela como amostrado e FORA do guarda de git diff --exit-code. Medi-la antes de haver o que comparar produziria um numero sem pergunta.",
+      "readmeMarker": "traceability:measurement.latency"
     },
     "frontend.integration-form": {
       "decision": "The micro frontend integration form is chosen by this context, not by a winner elected elsewhere",

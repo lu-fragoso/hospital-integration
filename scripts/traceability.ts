@@ -34,7 +34,19 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-export const STATUSES = ['measured', 'unmeasured', 'convention', 'pending-sibling', 'ported'] as const
+export const STATUSES = [
+  'measured',
+  // MEDIDO AQUI, não citado de fora. O status nasceu na Fase 2: a comparação
+  // entre orquestração e coreografia é a única decisão deste repositório cujo
+  // lastro é um artefato PRÓPRIO, e `measured` exige um irmão pinado. Forçá-la
+  // a `measured` exigiria inventar um irmão; deixá-la em `unmeasured` depois de
+  // medida seria a mentira simétrica da que este arquivo existe para impedir.
+  'measured-locally',
+  'unmeasured',
+  'convention',
+  'pending-sibling',
+  'ported',
+] as const
 export type Status = (typeof STATUSES)[number]
 
 export interface SiblingReference {
@@ -72,7 +84,27 @@ export interface Decision {
   readonly caveats?: Readonly<Record<string, Caveat>>
   readonly forbiddenInReadmeLine?: readonly string[]
   readonly plannedArtifact?: string
+  /** O artefato DESTE repositório que sustenta a decisão. Só `measured-locally`. */
+  readonly localArtifact?: string
   readonly portedTo?: string
+}
+
+/**
+ * A chave sob a qual um artefato local resolve nas âncoras de prosa.
+ *
+ * `benchmark/saga-debuggability/results.json` resolve em
+ * `results[saga-debuggability]`. A derivação é feita aqui, num lugar só, para
+ * que a regra do README e a raiz do guarda de prosa não possam discordar.
+ */
+export function localResultKeyOf(artifact: string): string {
+  const match = /^benchmark\/([^/]+)\/results\.json$/.exec(artifact)
+  if (match === null || match[1] === undefined) {
+    throw new Error(
+      `"${artifact}" is not a local benchmark artifact. The shape is ` +
+        'benchmark/<name>/results.json, and the name is the key its anchors resolve under.',
+    )
+  }
+  return match[1]
 }
 
 export interface PinnedSibling {
@@ -189,6 +221,22 @@ export function checkStructure(document: Traceability): readonly string[] {
         problems.push(`${where}: status "measured" requires at least one caveat`)
       }
     }
+    if (decision.status === 'measured-locally') {
+      if (decision.localArtifact === undefined) {
+        problems.push(
+          `${where}: status "measured-locally" must name the artifact of THIS repository that ` +
+            'backs it',
+        )
+      }
+      if (decision.sibling !== undefined) {
+        problems.push(`${where}: status "measured-locally" cites no sibling measurement`)
+      }
+      if (Object.keys(decision.caveats ?? {}).length === 0) {
+        // A mesma regra de `measured`, pelo mesmo motivo: uma medição
+        // publicada sem o que ela NÃO diz mente por omissão.
+        problems.push(`${where}: status "measured-locally" requires at least one caveat`)
+      }
+    }
     if (decision.status === 'unmeasured') {
       if (decision.value !== undefined) {
         problems.push(`${where}: status "unmeasured" must carry no value`)
@@ -286,6 +334,9 @@ export const README_RULES: Readonly<
   Record<Status, { readonly mustContain: readonly string[]; readonly mustNotContain: readonly string[] }>
 > = {
   measured: { mustContain: [], mustNotContain: [] },
+  // A linha precisa publicar número, e o número precisa resolver no artefato
+  // local. A conferência do CAMINHO da âncora está em `checkReadme`.
+  'measured-locally': { mustContain: [], mustNotContain: ['ainda não medido'] },
   // A regra que impede uma sessão futura de escrever "WebSocket, porque a
   // medição mostrou..." quando não mostrou.
   unmeasured: { mustContain: ['ainda não medido'], mustNotContain: [] },
@@ -371,6 +422,15 @@ export function checkReadme(document: Traceability, markdown: string): ReadmeChe
     }
     if (decision.status === 'convention' && /<!--\s*hi:/.test(line)) {
       problems.push(`decision "${id}" is a convention and its README line anchors a number`)
+    }
+    if (decision.status === 'measured-locally' && decision.localArtifact !== undefined) {
+      const anchor = `hi:results[${localResultKeyOf(decision.localArtifact)}]`
+      if (!line.includes(anchor)) {
+        problems.push(
+          `decision "${id}" is "measured-locally" and its README line anchors no number from ` +
+            `${decision.localArtifact}: it must carry <!-- ${anchor}... -->`,
+        )
+      }
     }
     if (decision.status === 'measured') {
       // A ressalva viaja colada: toda ressalva COM número precisa do seu

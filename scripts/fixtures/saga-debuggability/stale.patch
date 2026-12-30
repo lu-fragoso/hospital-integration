@@ -1,0 +1,9 @@
+diff --git a/packages/saga/orchestration/sequence.ts b/packages/saga/orchestration/sequence.ts
+index 1111111..2222222 100644
+--- a/packages/saga/orchestration/sequence.ts
++++ b/packages/saga/orchestration/sequence.ts
+@@ -1,3 +1,4 @@
+ // A line that this file has never contained, so the patch cannot apply.
+ // It is here so the guard that proves a stale measurement goes red has
+ // something to be red about.
++// One more line.
