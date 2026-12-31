@@ -1,14 +1,13 @@
 # Passo 7 — Persistência
 
-> **REESCRITO E FECHADO NA FASE 3.** A Fase 2 trouxe o schema `saga` e a
-> tabela `saga_log` nos três schemas; a Fase 3 encheu o schema `laboratory`,
-> que existia vazio desde a Fase 0. Os dois acréscimos estão descritos abaixo,
-> nas seções "O que a Fase 2 acrescentou" e "O que a Fase 3 acrescentou". O
-> passo reabre de novo na Fase 4, com o schema `readmodel`.
+> **REABERTO E FECHADO NA FASE 4.** A Fase 2 trouxe o schema `saga` e a tabela
+> `saga_log` nos três schemas; a Fase 3 encheu o schema `laboratory`; a Fase 4
+> encheu o schema `readmodel` — o último que ainda estava vazio desde a Fase 0 —
+> e deu outbox ao Laboratório. Os três acréscimos estão descritos abaixo, cada
+> um na sua seção.
 
-**Situação: pronto — reabre na Fase 4.** O schema `readmodel` existe vazio
-desde a Fase 0 e só ganha tabelas quando o CQRS chegar; quando isso acontecer,
-este passo é reaberto.
+**Situação: pronto.** Os cinco schemas de aplicação e o de auditoria têm
+tabelas, e os seis roles existem. Nada neste passo espera uma fase seguinte.
 
 ---
 
@@ -299,3 +298,105 @@ carimbo.
 por role, porque não existe conexão que alcance dois schemas. Eram duas na Fase
 1 e três na Fase 2. O número é gravado no `results.json` do benchmark, e é a
 fronteira aparecendo onde ninguém espera.
+
+---
+
+## O que a Fase 4 acrescentou
+
+### O schema `readmodel` deixou de estar vazio — e ele é o ÚLTIMO
+
+O role e a fronteira existiam desde a migration 000, como os dos outros. A Fase
+0 criou a fronteira de todos os schemas de uma vez pelo mesmo motivo que vale
+aqui de novo: **criar fronteira depois significa mexer em permissão com dado
+dentro**. A migration 017 escreveu as tabelas, aplicada por `readmodel_app`, sem
+pedir nenhuma concessão nova — e sem passar pelo superusuário.
+
+| Tabela | O que ela é |
+|---|---|
+| `patient_history` | A resposta. Uma linha por entrada, com o estado que um serviço publicou e o vínculo que o outro publicou **na mesma linha** |
+| `projection_journal` | O log do lado de leitura: todo envelope recebido, na ordem de chegada |
+| `projection_state` | Até onde o journal foi aplicado. Uma linha, com o nome da projeção |
+| `inbox` | Deduplicação de reentrega, idêntica à dos outros três schemas |
+
+**`patient_history` é o `JOIN` que o banco recusa, materializado.** A chave é
+`(kind, entry_id)` e não `entry_id` sozinho: os prefixos não colidem hoje, mas
+uma chave que depende de convenção de prefixo quebra no dia em que um serviço
+novo escolher outro. `linked_id` é a dispensação de uma prescrição e o laudo de
+um exame — duas coisas na mesma coluna, de propósito, porque a pergunta é a
+mesma nos dois casos: *o outro serviço já fez a sua parte?*
+
+### A fronteira é SIMÉTRICA, e isso é o que faz disto CQRS
+
+`readmodel_app` não tem `USAGE` em `ehr`, `pharmacy` nem `laboratory`, e nenhum
+dos três alcança `readmodel`. `role-isolation.spec.ts` assere as duas direções
+com `42501`.
+
+A direção que importa para a arquitetura é a primeira: **se o modelo de leitura
+pudesse ler o schema dos serviços, ele não seria CQRS** — seria uma consulta com
+nome bonito, atravessando exatamente a fronteira que `yarn evidence:denied-join`
+existe para demonstrar negada. A projeção, o journal e o atraso em eventos
+seriam cerimônia em volta de um `JOIN` que roda.
+
+A segunda direção é mais discreta e também é decisão: um serviço que pudesse ler
+a projeção começaria a decidir sobre dado DERIVADO e ATRASADO, e o lado de
+leitura deixaria de ser só leitura.
+
+### O journal existe porque o outbox alheio é inalcançável
+
+A pergunta óbvia sobre o reprocessamento é por que o modelo de leitura guarda
+uma **segunda cópia** dos fatos em vez de reler os outboxes dos serviços. A
+resposta é o código de erro: `readmodel_app` recebe `42501` ao tentar
+`SELECT * FROM ehr.outbox`, e há teste.
+
+**A duplicação de dado é o preço de não atravessar**, e está no ADR-005 com
+essas palavras. O mesmo fato vive em três lugares: o outbox de quem publicou, o
+journal de quem consumiu e a linha da resposta.
+
+### O seed entra no JOURNAL, não na tabela de resposta
+
+As linhas de seed dos outros schemas foram escritas por migration e nunca
+passaram por um evento. Uma projeção alimentada por evento não tem como saber
+delas.
+
+Havia duas saídas. Escrever as linhas de `patient_history` à mão — e aí o
+reprocessamento **não** as reproduziria, porque não há evento que as produza, e
+o teste que separa CQRS de cache ficaria vermelho com razão. Ou escrever os
+**fatos** que teriam produzido aquelas linhas e deixar a projeção fazer o
+trabalho dela.
+
+É a segunda. A consequência é observável e deliberada: **logo depois de
+`yarn db:migrate`, o modelo de leitura responde um histórico vazio e está seis
+eventos atrasado.** Ele converge quando o consumidor é acionado — a propriedade
+desta fase aparecendo antes do primeiro evento de verdade.
+
+### O Laboratório ganhou outbox e inbox
+
+A migration 016 desfez uma decisão que o passo escrevia na Fase 3: "este serviço
+não tem outbox, e a ausência é decisão, porque declarar um seria infraestrutura
+sem consumidor". O consumidor nasceu.
+
+**O inbox dele nasce vazio e assim fica**: ele publica e não consome. A tabela
+existe porque `packages/messaging` escreve nas duas com o mesmo SQL não
+qualificado, e um schema com meia estrutura faria o pacote funcionar em três
+serviços e quebrar no quarto. `database.spec.ts` compara as quatro definições
+contra o catálogo do Postgres, coluna a coluna.
+
+**E `readmodel` não tem outbox**, pelo motivo simétrico: ele consome e não
+publica. A ausência também é asserida.
+
+### Nenhuma coluna nova tem `DEFAULT now()`
+
+`occurred_at` do journal vem do envelope, que veio do `Clock` injetado no
+serviço que publicou; `received_at` do inbox vem do relógio injetado do processo
+do modelo de leitura. `applied_position` tem `DEFAULT 0`, que é um contador
+começando em zero e não um relógio.
+
+### A faxina do banco passou a custar CINCO conexões
+
+`resetToSeed` abre uma por role, porque não existe conexão que alcance dois
+schemas. Eram duas na Fase 1, três na Fase 2 e quatro na Fase 3.
+
+**O modelo de leitura resolve o custo da LEITURA e não resolve este.** Ele é mais
+uma fronteira, e cada fronteira nova é mais uma conexão em tudo o que precisa
+atravessar o sistema inteiro. O número é gravado no `results.json` do benchmark,
+e é a honestidade mínima de publicar a solução junto com o que ela não resolve.

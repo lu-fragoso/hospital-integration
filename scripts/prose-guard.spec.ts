@@ -51,10 +51,12 @@ const anchors = proseFiles.flatMap((file) => extractAnchors(file.file, file.mark
  * SEM âncora passa intacto, e a mitigação é de redação, não de ferramenta.
  */
 const ANCHORS_BY_FILE: Readonly<Record<string, number>> = {
-  // 27 na Fase 3: a tabela do fan-out trocou `parallelisableRequests` por
-  // `waves` (o mesmo número de âncoras) e a seção do Laboratório acrescentou
-  // UMA — o N+1 que o irmão mediu, que é o lastro de "nasce com DataLoader".
-  'README.md': 27,
+  // 40 na Fase 4, contra 27 na Fase 3. A seção do custo virou a seção das
+  // DUAS COLUNAS: a tabela ganhou a coluna do modelo de leitura e a linha do
+  // ATRASO, que é o preço — uma comparação que publicasse só os ganhos seria
+  // propaganda —, e a sequência problema → solução passou a citar os números
+  // da solução em vez de prometê-los.
+  'README.md': 40,
   // 49 na Fase 4, contra 21 na Fase 3 e 12 na Fase 1. O arquivo deixou de ser
   // só o custo: a tabela do topo publica as duas estratégias lado a lado, e
   // três seções novas — uma leitura, o atraso em eventos e o reprocessamento —
@@ -73,6 +75,12 @@ const ANCHORS_BY_FILE: Readonly<Record<string, number>> = {
   // é um código de erro do Postgres asserido por teste, não uma medição.
   'docs/adr-003-persistencia-logica-vs-fisica.md': 0,
   'docs/adr-004-yarn4-node-modules.md': 0,
+  // O ADR-005 É O PRIMEIRO ADR DA FASE 3 EM DIANTE A PUBLICAR NÚMERO, e a
+  // diferença não é de estilo: o ADR-003 e o ADR-004 argumentam sobre decisões
+  // (lógico × físico, qual `nodeLinker`), e este decide sobre uma MEDIÇÃO. As
+  // doze âncoras são as duas colunas lado a lado e o preço — atraso em
+  // eventos, linhas zeradas no reprocessamento, conexões da faxina.
+  'docs/adr-005-cqrs.md': 12,
   'docs/arquitetura/index.md': 0,
   'docs/arquitetura/01-visualizacao-de-negocio.md': 0,
   'docs/arquitetura/02-condutores-arquiteturais.md': 0,

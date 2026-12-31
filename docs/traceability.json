@@ -221,6 +221,45 @@
       "rationale": "o Keycloak e pesado e a §7.5 decidiu tira-lo do caminho de teste; a divisao so e honesta porque o codigo do gateway e identico nos dois casos, e so nao e um buraco porque tres provas mostram que as duas raizes de confianca diferem",
       "readmeMarker": "traceability:security.issuer-split"
     },
+    "readmodel.cqrs": {
+      "decision": "The complete patient history is answered by a read model fed by events, and the fan-out stays",
+      "status": "measured-locally",
+      "rationale": "a espinha narrativa da §7.3: Database per Service da autonomia, cria o problema do JOIN que nao existe mais, e o CQRS resolve. As duas estrategias ficam no MESMO artefato, medidas na mesma execucao, e quem chegar no fim ainda consegue rodar o problema",
+      "localArtifact": "benchmark/patient-history/results.json",
+      "measuredInPhase": "Fase 4",
+      "supersedes": {
+        "wasStatus": "absent",
+        "note": "Nao havia linha nenhuma antes: o artefato da Fase 1 publicava o CUSTO e dizia, no README dele, que nada neste repositorio o resolvia. A Fase 4 acrescentou a segunda estrategia ao mesmo arquivo sem remover a primeira, e o campo comparison.readModel — que declarava a ausencia da coluna e nomeava a fase que a traria — deixou de existir, porque a ausencia deixou de existir."
+      },
+      "caveats": {
+        "bytesAreNotASaving": {
+          "text": "os bytes das duas colunas NAO sao comparaveis como economia: o fan-out carrega tudo o que os tres servicos devolvem e o modelo de leitura carrega exatamente a resposta. O artefato marca a linha como comparable:false",
+          "path": null,
+          "value": null
+        },
+        "theReadModelIsStale": {
+          "text": "logo depois da escrita o modelo de leitura esta ATRASADO, e o atraso e publicado em EVENTOS — nunca em milissegundos. Ele converge so quando o consumidor e acionado",
+          "path": "results[patient-history].staleness.afterTheWriteBeforeDriving.eventsBehind",
+          "value": 3
+        },
+        "aWaveIsNotLatency": {
+          "text": "uma rodada e uma afirmacao sobre DEPENDENCIA, nao sobre tempo. Tres requisicoes em duas rodadas contra uma requisicao em uma rodada nao diz quanto tempo nenhuma das duas leva",
+          "path": null,
+          "value": null
+        },
+        "dataIsDuplicated": {
+          "text": "o modelo de leitura guarda uma SEGUNDA copia dos fatos, no journal dele, e uma terceira na tabela de resposta. Ele nao pode reler o outbox dos servicos — readmodel_app nao alcanca schema de servico nenhum —, e por isso a duplicacao e estrutural",
+          "path": null,
+          "value": null
+        },
+        "nothingAboutTime": {
+          "text": "nenhum milissegundo entra no artefato. Uma leitura contra tres requisicoes e uma contagem, e nao uma afirmacao de que a resposta chega mais rapido",
+          "path": null,
+          "value": null
+        }
+      },
+      "readmeMarker": "traceability:readmodel.cqrs"
+    },
     "domain.prescription": {
       "decision": "The Prescription aggregate is the one produced in clean-vs-ddd, ported with drift verification",
       "status": "ported",

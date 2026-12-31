@@ -116,6 +116,7 @@ export const PROSE_FILES = [
   'docs/adr-002-orquestracao-ou-coreografia.md',
   'docs/adr-003-persistencia-logica-vs-fisica.md',
   'docs/adr-004-yarn4-node-modules.md',
+  'docs/adr-005-cqrs.md',
   'docs/arquitetura/index.md',
   'docs/arquitetura/01-visualizacao-de-negocio.md',
   'docs/arquitetura/02-condutores-arquiteturais.md',

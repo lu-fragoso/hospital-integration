@@ -44,6 +44,7 @@ const DECISIONS = [
   'frontend.integration-form',
   'measurement.latency',
   'persistence.logical-separation',
+  'readmodel.cqrs',
   'saga.variant-comparison',
   'security.issuer-split',
   'security.policy-decision-point',
