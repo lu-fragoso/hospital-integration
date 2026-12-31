@@ -21,6 +21,11 @@ import { measurePatientHistory, RESULTS_PATH, type PatientHistoryResults } from 
 
 const committed = JSON.parse(readFileSync(RESULTS_PATH, 'utf8')) as PatientHistoryResults
 
+/** A queda do próprio modelo de leitura, lida do artefato. */
+function readModelOutage(): PatientHistoryResults['serviceOutage']['readModel']['whenItIsItselfKilled'] {
+  return committed.serviceOutage.readModel.whenItIsItselfKilled
+}
+
 // A medição roda num `beforeAll` e não no topo do módulo: o repositório
 // compila para CommonJS, onde `await` de primeiro nível não existe, e o
 // `yarn build` recusa.
@@ -208,11 +213,225 @@ describe('services that must be up, measured by bringing each one down', () => {
   })
 })
 
-describe('what the artefact declares it does not have', () => {
-  it('has no read model column, and names the phase that brings it', () => {
-    expect(committed.comparison.readModel.available).toBe(false)
-    expect(committed.comparison.readModel.arrivesInPhase).toBe(4)
+describe('the second strategy answers the same question, in one request and one read', () => {
+  it('needs one request, in one wave, against one service', () => {
+    const readModel = committed.strategies.read_model
+    expect(readModel.available).toBe(true)
+    expect(readModel.requests).toBe(1)
+    expect(readModel.waves).toBe(1)
+    expect(readModel.requestsOnTheLongestChain).toBe(1)
+    expect(readModel.requestsThatCanShareAWave).toBe(1)
+    expect(readModel.callsByWave).toEqual([{ wave: 1, services: ['readmodel'] }])
+    expect(readModel.serviceNames).toEqual(['readmodel'])
   })
+
+  it('answers with ONE database read, counted by the driver and not by the harness', () => {
+    // O NÚMERO É A ALEGAÇÃO INTEIRA DESTA FASE. Ele vem de um contador que o
+    // Kysely incrementa dentro do processo do modelo de leitura, lido por
+    // diferença em volta da chamada — e o gerador RECUSA PUBLICAR se der
+    // diferente de um.
+    expect(committed.strategies.read_model.readsToAnswer).toBe(1)
+    expect(committed.strategies.read_model.howTheReadsAreCounted).toMatch(/Kysely driver/)
+  })
+
+  it('counts its bytes twice, independently, like the other column', () => {
+    for (const call of committed.strategies.read_model.calls) {
+      expect(call.responseBytes, call.target).toBe(call.declaredContentLength)
+    }
+    expect(committed.strategies.read_model.calls.length).toBe(1)
+    expect(committed.strategies.read_model.responseBytes.total).toBe(
+      committed.strategies.read_model.calls[0]?.responseBytes,
+    )
+  })
+
+  it('AND THE BYTES ARE DECLARED NOT COMPARABLE, which is the honest half', () => {
+    // A tentação óbvia seria publicar a diferença de bytes como economia. Ela
+    // não é: o fan-out carrega tudo o que os três serviços devolvem e o
+    // modelo de leitura carrega exatamente a resposta. O artefato diz isso em
+    // dois lugares, e os dois são asseridos.
+    expect(committed.strategies.read_model.whyTheseBytesAreNotASaving).toMatch(/NOT a saving/)
+    const bytes = committed.comparison.rows.find((row) => row.field === 'responseBytes')
+    expect(bytes?.comparable).toBe(false)
+    expect(bytes?.note).toMatch(/NOT A SAVING/)
+  })
+})
+
+describe('the sameDataGuard compares the two strategies, not a normalised version of them', () => {
+  it('agrees with the privileged query AND with the fan-out', () => {
+    expect(committed.strategies.read_model.sameDataGuard.agrees).toBe(true)
+    expect(committed.strategies.read_model.sameDataGuard.agreesWithTheFanOut).toBe(true)
+    expect(committed.comparison.answeredIdentically).toBe(true)
+  })
+
+  it('compares the WHOLE entry and not just the ids', () => {
+    // A ARMADILHA QUE ESTE TESTE EXISTE PARA PEGAR: um guarda que comparasse
+    // só os conjuntos de identificadores deixaria passar a divergência mais
+    // provável de todas — uma projeção que conhece a prescrição e não conhece
+    // a dispensação dela. As três respostas têm de concordar campo a campo.
+    const truth = committed.deniedJoin.control.answer
+    const readModel = committed.strategies.read_model.answer.entries
+    expect(readModel.length).toBe(truth.length)
+    for (const entry of truth) {
+      const found = readModel.find(
+        (candidate) => candidate.kind === entry.kind && candidate.entryId === entry.entryId,
+      )
+      expect(found, `${entry.kind} ${entry.entryId}`).toBeDefined()
+      expect(found?.status, entry.entryId).toBe(entry.status)
+      expect(found?.linkedId, entry.entryId).toBe(entry.linkedId)
+    }
+    // E o controle: há de fato um vínculo para divergir. Um conjunto em que
+    // todo `linkedId` fosse nulo tornaria a asserção acima verdadeira sem
+    // dizer nada.
+    expect(truth.filter((entry) => entry.linkedId !== null).length).toBeGreaterThan(0)
+  })
+
+  it('ran with the projection quiescent, which is the condition of the comparison', () => {
+    expect(committed.staleness.afterDrivingTheConsumer.eventsBehind).toBe(0)
+  })
+})
+
+describe('the read model is BEHIND right after a write, and converges only when driven', () => {
+  it('starts at zero, so "it fell behind" is about the write and not about the start', () => {
+    expect(committed.staleness.beforeTheWrite.eventsBehind).toBe(0)
+  })
+
+  it('is behind by at least one event immediately after the write', () => {
+    // O NÚMERO É MAIOR QUE ZERO, e o gerador recusa publicar se não for. É a
+    // sexta armadilha do plano — "consistência eventual demonstrada com uma
+    // leitura que está sempre fresca" — impedida por construção.
+    expect(committed.staleness.afterTheWriteBeforeDriving.eventsBehind).toBeGreaterThan(0)
+    expect(committed.staleness.measuredIn).toMatch(/never milliseconds/)
+  })
+
+  it('AND THE LAG IS VISIBLE IN THE ANSWER, not only in a counter', () => {
+    // Um contador que diga "atrasado" enquanto as duas respostas concordam
+    // não prova nada. O que prova é a prescrição nova estar de um lado e não
+    // estar do outro, NO MESMO INSTANTE.
+    expect(committed.staleness.afterTheWriteBeforeDriving.knowsTheNewPrescription).toBe(false)
+    expect(committed.staleness.afterTheWriteBeforeDriving.writeSideKnowsIt).toBe(true)
+  })
+
+  it('THE FINDING: the stale answer is a state the database HELD, unlike the torn read', () => {
+    // As duas estratégias erram de formas diferentes, e esta é a diferença.
+    // O fan-out devolve uma combinação que o banco nunca teve; o modelo de
+    // leitura devolve um estado anterior, inteiro.
+    expect(committed.staleness.afterTheWriteBeforeDriving.staleAnswerIsAStateTheDatabaseHeld).toBe(
+      true,
+    )
+    expect(committed.tornRead.theObservedCombinationWasNeverInTheDatabase).toBe(true)
+  })
+
+  it('converges when the consumer is driven, and not before', () => {
+    expect(committed.staleness.afterDrivingTheConsumer.eventsApplied).toBeGreaterThan(0)
+    expect(committed.staleness.afterDrivingTheConsumer.eventsBehind).toBe(0)
+    expect(committed.staleness.afterDrivingTheConsumer.knowsTheNewPrescription).toBe(true)
+    expect(committed.staleness.afterDrivingTheConsumer.agreesWithThePrivilegedQuery).toBe(true)
+  })
+
+  it('declares what the count does NOT see', () => {
+    expect(committed.staleness.whatThisCountDoesNotSee).toMatch(/service outbox/)
+  })
+})
+
+describe('reprocessing: the projection rebuilt from zero produces the same read model', () => {
+  it('empties the answer table before replaying, and the zero is measured', () => {
+    // O CAMPO QUE SEPARA A PROVA DO TEATRO. A projeção é idempotente, então
+    // um reprocessamento que reaplicasse por cima das linhas antigas
+    // devolveria o mesmo resultado sem nunca ter reconstruído nada. O zero é
+    // medido DENTRO da transação, entre o DELETE e a reaplicação.
+    expect(committed.reprocessing.rowsAfterClear).toBe(0)
+    expect(committed.reprocessing.rowsBefore).toBeGreaterThan(0)
+    expect(committed.reprocessing.rowsAfterReplay).toBe(committed.reprocessing.rowsBefore - 1)
+  })
+
+  it('kills a poison row that no journal entry can produce', () => {
+    // A segunda metade da mesma defesa, e a que não depende de contar linhas:
+    // uma linha escrita direto na tabela de resposta tem de SUMIR. Um
+    // reprocessamento que só reaplicasse a deixaria lá.
+    expect(committed.reprocessing.poisonRow.presentBeforeTheRebuild).toBe(true)
+    expect(committed.reprocessing.poisonRow.survivedTheRebuild).toBe(false)
+  })
+
+  it('reproduces the legitimate rows field for field', () => {
+    expect(committed.reprocessing.identical).toBe(true)
+    expect(committed.reprocessing.answerAfter).toEqual(committed.reprocessing.answerBefore)
+    expect(committed.reprocessing.journalEntriesReplayed).toBeGreaterThan(0)
+  })
+
+  it('declares what the rebuild does NOT prove', () => {
+    expect(committed.reprocessing.whatThisDoesNotProve).toMatch(/journal itself/)
+  })
+})
+
+describe('the read model answers with the three services dead', () => {
+  it('completes with all three down, and the answer is the same one', () => {
+    const readModel = committed.serviceOutage.readModel
+    expect(readModel.withTheThreeServicesDown.completed).toBe(true)
+    expect(readModel.withTheThreeServicesDown.entries).toBeGreaterThan(0)
+    expect(readModel.withTheThreeServicesDown.answerIsTheSameAsWithEverythingUp).toBe(true)
+  })
+
+  it('fails when IT is killed, which is what makes the one mean something', () => {
+    // Sem esta metade, "um serviço precisa estar de pé" seria uma contagem
+    // sobre uma lista. Aqui ela é medida: o processo morre e a resposta acaba.
+    expect(readModelOutage().completed).toBe(false)
+    expect(readModelOutage().killed).toBe('readmodel')
+    expect(readModelOutage().failedAtService).toBe('readmodel')
+    expect(readModelOutage().errorCode).toBe('ECONNREFUSED')
+    expect(committed.serviceOutage.readModel.servicesThatMustBeUp).toBe(1)
+    expect(committed.strategies.read_model.servicesThatMustBeUp).toBe(1)
+  })
+})
+
+describe('the comparison publishes both columns, with the caveats attached', () => {
+  it('names the fan-out as still executable, and the file still measures it', () => {
+    // A §7.3 do plano: "o erro fácil seria apagar o fan-out quando o modelo
+    // de leitura chegar. Ele fica." As duas estratégias estão no mesmo
+    // arquivo, as duas medidas na mesma execução.
+    expect(Object.keys(committed.strategies).sort()).toEqual(['fan_out', 'read_model'])
+    expect(committed.strategies.fan_out.available).toBe(true)
+    expect(committed.strategies.read_model.available).toBe(true)
+    expect(committed.comparison.theFanOutIsStillExecutable).toMatch(/BOTH strategies/)
+  })
+
+  it('marks as not comparable exactly the two rows that are not', () => {
+    const notComparable = committed.comparison.rows
+      .filter((row) => !row.comparable)
+      .map((row) => row.field)
+      .sort()
+    expect(notComparable).toEqual(['databaseReadsToAnswer', 'responseBytes'])
+    // E o piso: uma tabela que encolhesse deixaria a asserção acima verdadeira
+    // sobre menos linhas.
+    expect(committed.comparison.rows.length).toBe(6)
+  })
+
+  it('puts the two failure modes side by side instead of choosing a winner', () => {
+    expect(committed.comparison.whatEachOneGetsWrong).toMatch(/Stale and consistent against fresh and torn/)
+  })
+})
+
+describe('A PUBLISHED CLAIM THAT DIED: "there is no second column yet"', () => {
+  it('no longer declares the read model absent, because it is not', () => {
+    // `comparison.readModel.available === false` e `arrivesInPhase === 4`
+    // foram asseridos desde a Fase 1. Os dois campos NÃO existem mais: eles
+    // descreviam uma ausência que deixou de existir, e mantê-los com
+    // significado novo seria a forma mais silenciosa de um artefato passar a
+    // mentir — a mesma lição que a Fase 3 pagou com `sequentialRequests`.
+    //
+    // A troca está declarada no `$comment` do `results.json`, e este teste é
+    // a versão executável dela.
+    expect(committed.comparison).not.toHaveProperty('readModel')
+    expect(committed.comparison.sameQuestion).toMatch(/both strategies/)
+  })
+
+  it('and the $comment says it died, and why', () => {
+    const comment = committed.$comment.join(' ')
+    expect(comment).toMatch(/UM CAMPO FOI SUBSTITUIDO NESTA FASE/)
+    expect(comment).toMatch(/comparison.readModel/)
+  })
+})
+
+describe('what the artefact declares it does not have', () => {
 
   it('carries no instant anywhere, because every unit here is discrete', () => {
     // A regra do plano: "nenhum milissegundo entra nesses arquivos". Um campo

@@ -36,13 +36,14 @@ import { CountingClock, isoUtc } from '@hospital/messaging'
 import { EHR_SAGA_QUEUE_BASE } from '@hospital/ehr'
 import { COMPOSED_EXAM_QUERY } from '@hospital/laboratory'
 import { RESERVE_STOCK_CONSUMER } from '@hospital/pharmacy'
+import { PROJECTED_EVENTS, READ_MODEL_QUEUE_BASE } from '@hospital/readmodel'
 import { STEP_NAMES } from '@hospital/saga'
 import { FORWARD_STEPS } from '@hospital/saga/orchestration'
 
 describe('the workspace packages resolve by their published names', () => {
   it('resolves @hospital/contracts', () => {
     expect(EXCHANGE).toBe('hospital.events')
-    expect(EVENT_TYPES.length).toBe(11)
+    expect(EVENT_TYPES.length).toBe(13)
   })
 
   it('resolves @hospital/domain, and the ported model actually runs here', () => {
@@ -74,6 +75,20 @@ describe('the workspace packages resolve by their published names', () => {
     // três consumidores a usam — dois specs e a demonstração. Três cópias de
     // uma consulta é como duas delas passam a medir outra coisa.
     expect(COMPOSED_EXAM_QUERY).toContain('query ComposedExam($id: ID!)')
+  })
+
+  it('resolves @hospital/readmodel, the fifth process and the first that only reads', () => {
+    // O QUINTO WORKSPACE, da Fase 4. Ele não é um serviço de negócio e não é
+    // infraestrutura de saga: é o lado de leitura, e ele consome os fatos que
+    // os TRÊS serviços publicam. A lista de eventos projetados é o binding da
+    // fila dele, e ela é literal de propósito — projetar um fato é uma
+    // decisão.
+    expect(READ_MODEL_QUEUE_BASE).toBe('readmodel.patient-history')
+    expect(PROJECTED_EVENTS).toHaveLength(7)
+    // E a prova de que o ganho nº 1 do monorepo continua valendo: estes sete
+    // nomes vêm de `@hospital/contracts`, e os dois do Laboratório entraram
+    // NESTE commit — contrato e consumidores juntos.
+    expect(PROJECTED_EVENTS).toContain('exam.reported')
   })
 
   it('resolves @hospital/saga by its name, and its orchestration by its subpath', () => {

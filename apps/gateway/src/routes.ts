@@ -253,6 +253,33 @@ export const REST_ROUTES: readonly RestRoute[] = [
     },
   },
   {
+    // O HISTÓRICO COMPOSTO, PELO MODELO DE LEITURA — a rota que fecha a
+    // narrativa da §7.3 na superfície pública.
+    //
+    // A política é `patient_in_path` e não `owner_lookup`, e a diferença é a
+    // decisão: o paciente ESTÁ no caminho, então o gateway decide sem
+    // perguntar a ninguém. Comparar com `GET /exams/:examId`, que paga uma
+    // chamada de posse porque o identificador é do exame e o dono não está na
+    // URL.
+    //
+    // E ELA NÃO LÊ O MODELO DE LEITURA PARA AUTORIZAR. A autorização acontece
+    // ANTES, sobre o identificador do caminho; o modelo de leitura é
+    // consultado depois, pelo serviço, e o gateway nunca enxerga o schema.
+    transport: 'rest',
+    operation: 'GET /patients/:patientId/history',
+    method: 'GET',
+    path: '/patients/:patientId/history',
+    upstream: 'readmodel',
+    upstreamPath: '/patients/:patientId/history',
+    successStatus: 200,
+    policy: {
+      kind: 'protected',
+      resource: 'patient_history',
+      action: 'read',
+      locate: { kind: 'patient_in_path', parameter: 'patientId' },
+    },
+  },
+  {
     // O MEDIADOR, ATRÁS DO GATEWAY. É esta rota que faz "quatro processos
     // atrás do gateway" ser literal e não uma contagem de containers.
     transport: 'rest',

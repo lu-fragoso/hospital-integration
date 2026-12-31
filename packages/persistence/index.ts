@@ -18,6 +18,7 @@ export { configurePostgresTypeParsers } from './src/type-parsers.ts'
 export {
   resetToSeed,
   SEEDED_EXAMS,
+  SEEDED_JOURNAL,
   SEEDED_PATIENTS,
   SEEDED_PRESCRIPTIONS,
   SEEDED_REPORTS,
@@ -28,6 +29,7 @@ export {
   assertPooledConnectionIs,
   databaseFor,
   poolAs,
+  type DatabaseObservers,
   type PoolOptions,
 } from './src/database.ts'
 export {

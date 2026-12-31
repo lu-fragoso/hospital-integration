@@ -160,7 +160,7 @@ describe('the websocket messages, parsed on both sides', () => {
   })
 })
 
-describe('"result ready" is deliberately NOT an AMQP event', () => {
+describe('"result ready" is deliberately NOT an AMQP event, and two other exam facts are', () => {
   it('is absent from EVENT_TYPES, and that absence is a decision', () => {
     // `EVENT_TYPES` é o conjunto dos fatos que atravessam o exchange ENTRE
     // SERVIÇOS, e `benchmark/saga-debuggability/graph.ts` exige um publicador
@@ -172,7 +172,24 @@ describe('"result ready" is deliberately NOT an AMQP event', () => {
     // Este teste existe para que acrescentá-lo seja um ato deliberado, com
     // esta asserção no diff, em vez de um acréscimo que passa despercebido.
     expect([...EVENT_TYPES]).not.toContain(EXAM_RESULT_READY)
-    expect(EVENT_TYPES).toHaveLength(11)
-    expect(EVENT_TYPES.every((eventType) => !eventType.startsWith('exam.'))).toBe(true)
+    expect(EVENT_TYPES).toHaveLength(13)
+  })
+
+  it('A CLAIM THAT DIED: "no exam fact crosses the exchange" was true until phase 4', () => {
+    // A asserção anterior era
+    //   `EVENT_TYPES.every((type) => !type.startsWith('exam.'))`
+    // e ela foi APAGADA porque virou falsa, não porque incomodou. O modelo de
+    // leitura precisa dos exames e consome do broker; dois fatos do
+    // Laboratório atravessam o exchange desde a Fase 4.
+    //
+    // O que SOBREVIVE da decisão original é a parte que a sustentava: o fato
+    // empurrado a um CLIENTE continua fora. A linha abaixo é a versão honesta
+    // da anterior — os eventos de exame que existem são EXATAMENTE os dois que
+    // uma projeção precisa, e `exam.result.ready` não é um deles.
+    expect(EVENT_TYPES.filter((eventType) => eventType.startsWith('exam.'))).toEqual([
+      'exam.requested',
+      'exam.reported',
+    ])
+    expect(EXAM_RESULT_READY).toBe('exam.result.ready')
   })
 })

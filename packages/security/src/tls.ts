@@ -30,7 +30,18 @@ import type { Environment } from './environment.ts'
 export const TLS_DIRECTORY_VARIABLE = 'HOSPITAL_TLS_DIR'
 
 /** Os processos que recebem um certificado. Lista literal, pelo motivo de sempre. */
-export const TLS_SUBJECTS = ['gateway', 'ehr', 'pharmacy', 'laboratory', 'orchestrator'] as const
+export const TLS_SUBJECTS = [
+  'gateway',
+  'ehr',
+  'pharmacy',
+  'laboratory',
+  'orchestrator',
+  // O MODELO DE LEITURA, da Fase 4. Ele atende TLS como os outros quatro: o
+  // esquema do gateway segue a CA interna numa linha só, e um serviço em texto
+  // claro atrás de quatro em TLS é a configuração que alguém acha que está
+  // protegida e não está.
+  'readmodel',
+] as const
 export type TlsSubject = (typeof TLS_SUBJECTS)[number]
 
 export const CA_CERTIFICATE_FILE = 'internal-ca.crt'

@@ -36,6 +36,7 @@ const dependencies: ReportEmissionDependencies = {
   database: connection.database,
   clock: CountingClock.from('2026-03-01T09:00:00.000Z'),
   reportIds: new SequenceIdFactory('report_number', 'RPT-', 5),
+  eventIds: new SequenceIdFactory('event_number', 'EVT-LAB-', 5),
   hub,
 }
 
@@ -43,7 +44,12 @@ const examIds = new SequenceIdFactory('exam_number', 'EXM-', 5)
 
 async function freshExam(patientId: string): Promise<string> {
   const requested = await requestExam(
-    { database: connection.database, clock: dependencies.clock, examIds },
+    {
+      database: connection.database,
+      clock: dependencies.clock,
+      examIds,
+      eventIds: dependencies.eventIds,
+    },
     { patientId, panelCode: 'PNL-0002', requestedOn: '2026-03-01' },
   )
   return requested.examId

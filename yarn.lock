@@ -598,6 +598,19 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@hospital/readmodel@workspace:apps/readmodel":
+  version: 0.0.0-use.local
+  resolution: "@hospital/readmodel@workspace:apps/readmodel"
+  dependencies:
+    "@hospital/contracts": "workspace:^"
+    "@hospital/messaging": "workspace:^"
+    "@hospital/persistence": "workspace:^"
+    "@hospital/security": "workspace:^"
+    kysely: "npm:^0.29.10"
+    pg: "npm:^8.23.1"
+  languageName: unknown
+  linkType: soft
+
 "@hospital/saga@workspace:^, @hospital/saga@workspace:packages/saga":
   version: 0.0.0-use.local
   resolution: "@hospital/saga@workspace:packages/saga"

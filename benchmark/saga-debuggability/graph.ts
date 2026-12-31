@@ -26,11 +26,30 @@
 // comentários removidos — `stripComments` existe por isso: os arquivos que
 // explicam um evento citam o nome dele na prosa.
 //
-// O GUARDA DA EXTRAÇÃO: os ONZE tipos declarados em `packages/contracts` têm
+// O GUARDA DA EXTRAÇÃO: os TREZE tipos declarados em `packages/contracts` têm
 // de ter publicador, e cada um exatamente um. Se a varredura parar de casar —
 // uma formatação diferente, um `as const` a mais — o número cai e a extração
 // FALHA em vez de publicar um grafo menor. Uma medição que encolhe em silêncio
 // é pior que nenhuma.
+//
+// ───────────────────────────────────────────────────────────────────────────
+// UM NOME MORREU NA FASE 4, E A MORTE ESTÁ DECLARADA AQUI.
+//
+// O campo `eventsWithNoSubscriber` listava os fatos a que NENHUMA tabela de
+// reação responde, e o nome era verdadeiro enquanto as tabelas de reação eram
+// os únicos assinantes do exchange. A Fase 4 trouxe o MODELO DE LEITURA, que
+// assina sete tipos — quatro deles estavam naquela lista —, e "ninguém assina"
+// virou falso.
+//
+// A saída fácil seria pôr o modelo de leitura no grafo. Ela está recusada: o
+// grafo responde a pergunta da §7.2 — "quem precisa conhecer quem PARA A SAGA
+// FUNCIONAR" —, e o modelo de leitura não participa de saga nenhuma. Incluí-lo
+// mudaria `whoKnowsWhom` e, com ele, a comparação entre orquestração e
+// coreografia que o ADR-002 publica, por um consumidor que não executa passo
+// nenhum.
+//
+// O que mudou foi o NOME: `eventsNoSagaParticipantReactsTo`. O escopo do grafo
+// passou a estar escrito nele, em vez de ser uma suposição de quem o lesse.
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { EVENT_TYPES, type EventType } from '@hospital/contracts'
@@ -43,8 +62,16 @@ import {
 import { compensationFor, FORWARD_STEPS } from '@hospital/saga/orchestration'
 import { stripComments } from '../../scripts/source-scan.ts'
 
-/** Os três processos do compose. O mediador é um deles desde a Fase 2. */
-export type Participant = 'ehr' | 'pharmacy' | 'orchestrator'
+/**
+ * Os processos que PUBLICAM no exchange. O mediador é um deles desde a Fase 2;
+ * o Laboratório passou a ser um deles na Fase 4.
+ *
+ * O Laboratório entra como PUBLICADOR e nunca como assinante: ele não tem
+ * fila, não reage a evento nenhum e não executa passo de saga. É por isso que
+ * ele não acrescenta nenhuma aresta a `whoKnowsWhom` — os dois fatos dele não
+ * têm assinante DENTRO da saga.
+ */
+export type Participant = 'ehr' | 'pharmacy' | 'orchestrator' | 'laboratory'
 
 /**
  * ONDE CADA PROCESSO PUBLICA, por diretório.
@@ -62,6 +89,11 @@ export interface PublishingSource {
 export const PUBLISHING_SOURCES: readonly PublishingSource[] = [
   { path: join('apps', 'ehr', 'src'), publisher: 'ehr' },
   { path: join('apps', 'pharmacy', 'src'), publisher: 'pharmacy' },
+  // O LABORATÓRIO, da Fase 4. Sem esta linha a varredura não encontraria
+  // publicador para `exam.requested` e `exam.reported`, e `UnpublishedEvent`
+  // pararia a medição — que foi exatamente o que aconteceu quando os dois
+  // tipos entraram no contrato. O guarda funcionou.
+  { path: join('apps', 'laboratory', 'src'), publisher: 'laboratory' },
   { path: join('packages', 'saga', 'choreography', 'ehr-reactions.ts'), publisher: 'ehr' },
   { path: join('packages', 'saga', 'choreography', 'pharmacy-reactions.ts'), publisher: 'pharmacy' },
   { path: join('packages', 'saga', 'orchestration'), publisher: 'orchestrator' },
@@ -169,8 +201,15 @@ export interface ChoreographyGraph {
   readonly directedServicePairs: readonly string[]
   /** Quantos componentes carregam a fiação. Duas tabelas, dois serviços. */
   readonly componentsHoldingTheWiring: number
-  /** Eventos publicados a que NINGUÉM reage. Fatos terminais, e são achado. */
-  readonly eventsWithNoSubscriber: readonly EventType[]
+  /**
+   * Eventos publicados a que NENHUM PARTICIPANTE DA SAGA reage.
+   *
+   * O nome era `eventsWithNoSubscriber` até a Fase 4, e ele deixou de ser
+   * verdade: o modelo de leitura assina quatro deles. A troca está declarada
+   * no topo deste arquivo. O campo continua sendo achado — fatos que a saga
+   * produz e que a saga não consome —, e agora diz de quem ele fala.
+   */
+  readonly eventsNoSagaParticipantReactsTo: readonly EventType[]
 }
 
 /**
@@ -195,13 +234,13 @@ export function choreographyGraph(repositoryRoot: string): ChoreographyGraph {
   }
 
   const triples: Triple[] = []
-  const eventsWithNoSubscriber: EventType[] = []
+  const eventsNoSagaParticipantReactsTo: EventType[] = []
   for (const eventType of EVENT_TYPES) {
     if (eventType === DEAD_LETTER_ONLY) continue
     const publisher = publishers.get(eventType) as Participant
     const listening = subscribers.get(eventType) ?? []
     if (listening.length === 0) {
-      eventsWithNoSubscriber.push(eventType)
+      eventsNoSagaParticipantReactsTo.push(eventType)
       continue
     }
     for (const subscriber of listening) triples.push({ publisher, eventType, subscriber })
@@ -213,7 +252,7 @@ export function choreographyGraph(repositoryRoot: string): ChoreographyGraph {
     triples,
     directedServicePairs: pairs.sort(),
     componentsHoldingTheWiring: tables.length,
-    eventsWithNoSubscriber,
+    eventsNoSagaParticipantReactsTo,
   }
 }
 

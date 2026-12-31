@@ -15,5 +15,15 @@ export interface LaboratoryDependencies {
   readonly clock: Clock
   readonly examIds: IdFactory
   readonly reportIds: IdFactory
+  /**
+   * A fábrica de identificador de EVENTO, da Fase 4.
+   *
+   * Ela chegou com o outbox: os dois comandos gravam um fato no outbox dentro
+   * da MESMA transação do efeito, e o identificador dele vem de uma sequência
+   * — `laboratory.event_number` —, nunca de sorteio. É a mesma forma dos
+   * outros dois serviços, e é o que mantém `benchmark/patient-history/results.json`
+   * regenerando byte a byte.
+   */
+  readonly eventIds: IdFactory
   readonly hub: ResultNotificationHub
 }

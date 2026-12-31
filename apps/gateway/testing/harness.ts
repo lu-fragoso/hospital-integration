@@ -72,6 +72,11 @@ export const GATEWAY_SUITE_PORTS = {
   laboratoryGraphql: 4832,
   laboratoryWs: 4833,
   orchestratorHttp: 4840,
+  // O MODELO DE LEITURA, da Fase 4. A bancada da borda sobe os CINCO serviços
+  // de trás, porque a matriz de conformidade e a cobertura de política
+  // enumeram a superfície INTEIRA — e uma rota cuja origem não sobe seria uma
+  // casa da matriz testada contra um 502.
+  readModelHttp: 4850,
 } as const
 
 export const GATEWAY_SUITE_CLOCK = 'fixed:2026-04-01T09:00:00.000Z'
@@ -108,6 +113,13 @@ const SERVICES: readonly ServiceSpecification[] = [
     },
   },
   {
+    name: 'readmodel',
+    entry: join('apps', 'readmodel', 'src', 'main.ts'),
+    readyLine: /^readmodel listening: REST \d+$/m,
+    port: GATEWAY_SUITE_PORTS.readModelHttp,
+    environment: { READMODEL_HTTP_PORT: String(GATEWAY_SUITE_PORTS.readModelHttp) },
+  },
+  {
     name: 'orchestrator',
     entry: join('apps', 'orchestrator', 'src', 'main.ts'),
     readyLine: /^orchestrator listening: REST \d+$/m,
@@ -141,6 +153,7 @@ export function gatewaySuiteEnvironment(base: Environment, portOffset = 0): Envi
     GATEWAY_PHARMACY_HOST: '127.0.0.1',
     GATEWAY_LABORATORY_HOST: '127.0.0.1',
     GATEWAY_ORCHESTRATOR_HOST: '127.0.0.1',
+    GATEWAY_READMODEL_HOST: '127.0.0.1',
     EHR_HTTP_PORT: String(GATEWAY_SUITE_PORTS.ehrHttp),
     PHARMACY_HTTP_PORT: String(GATEWAY_SUITE_PORTS.pharmacyHttp),
     PHARMACY_GRPC_PORT: String(GATEWAY_SUITE_PORTS.pharmacyGrpc),
@@ -148,6 +161,7 @@ export function gatewaySuiteEnvironment(base: Environment, portOffset = 0): Envi
     LABORATORY_GRAPHQL_PORT: String(GATEWAY_SUITE_PORTS.laboratoryGraphql),
     LABORATORY_WS_PORT: String(GATEWAY_SUITE_PORTS.laboratoryWs),
     ORCHESTRATOR_HTTP_PORT: String(GATEWAY_SUITE_PORTS.orchestratorHttp),
+    READMODEL_HTTP_PORT: String(GATEWAY_SUITE_PORTS.readModelHttp),
     GATEWAY_BREAKER_FAILURE_THRESHOLD: '3',
     GATEWAY_BREAKER_OPEN_MILLISECONDS: '5000',
     // Estas três NÃO são lidas quando a bancada injeta o emissor local, e

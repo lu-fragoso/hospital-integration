@@ -14,11 +14,18 @@ import { measurePatientHistory, RESULTS_PATH } from './measure.ts'
 async function main(): Promise<void> {
   const results = await measurePatientHistory(localEnvironment())
   writeFileSync(RESULTS_PATH, `${JSON.stringify(results, null, 2)}\n`, 'utf8')
+  // AS DUAS ESTRATEGIAS NA MESMA LINHA, de proposito. A saida do gerador e a
+  // primeira coisa que alguem le, e ela nao pode sugerir que o fan-out foi
+  // substituido: ele continua medido, em toda execucao.
+  const fanOut = results.strategies.fan_out
+  const readModel = results.strategies.read_model
   process.stdout.write(
-    `patient-history: ${results.strategies.fan_out.requests} requests, ` +
-      `${results.strategies.fan_out.responseBytes.total} response bytes, ` +
-      `${results.strategies.fan_out.servicesThatMustBeUp} services that must be up, ` +
-      `JOIN denied with SQLSTATE ${results.deniedJoin.sqlstate}\n`,
+    `patient-history: fan_out ${fanOut.requests} requests / ${fanOut.waves} waves / ` +
+      `${fanOut.servicesThatMustBeUp} services up; ` +
+      `read_model ${readModel.requests} request / ${readModel.waves} wave / ` +
+      `${readModel.servicesThatMustBeUp} service up / ${readModel.readsToAnswer} database ` +
+      `read, ${results.staleness.afterTheWriteBeforeDriving.eventsBehind} events behind ` +
+      `right after the write; JOIN denied with SQLSTATE ${results.deniedJoin.sqlstate}\n`,
   )
 }
 

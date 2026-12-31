@@ -51,6 +51,7 @@ describe('the scan reads what it says it reads', () => {
       'apps/laboratory/package.json',
       'apps/orchestrator/package.json',
       'apps/pharmacy/package.json',
+      'apps/readmodel/package.json',
       'packages/contracts/package.json',
       'packages/domain/package.json',
       'packages/messaging/package.json',

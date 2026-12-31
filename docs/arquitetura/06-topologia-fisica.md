@@ -37,6 +37,7 @@ exista no compose é erro de build (`scripts/architecture-document.spec.ts`).
 | `pharmacy` | construída | **nenhuma** |
 | `laboratory` | construída | **nenhuma** |
 | `orchestrator` | construída | **nenhuma** |
+| `readmodel` | construída | **nenhuma** |
 | `gateway` | construída | `4000 → 4000`, `4001 → 4001` |
 
 **Todas as imagens de terceiros pinadas por digest, nunca por tag móvel.** Uma

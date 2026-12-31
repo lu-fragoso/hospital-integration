@@ -27,7 +27,17 @@ const REPOSITORY_ROOT = process.cwd()
 const LINE_BREAK = /\r?\n/
 
 /** Os serviços de negócio. Nenhum deles publica porta no perfil padrão. */
-const SERVICES_WITHOUT_A_HOST_PORT = ['ehr', 'pharmacy', 'laboratory', 'orchestrator'] as const
+const SERVICES_WITHOUT_A_HOST_PORT = [
+  'ehr',
+  'pharmacy',
+  'laboratory',
+  'orchestrator',
+  // O MODELO DE LEITURA, da Fase 4. Ele responde a pergunta que fecha a
+  // narrativa da §7.3 e, mesmo assim, não publica porta: quem o expõe é o
+  // gateway, numa rota com política própria. Um lado de leitura alcançável
+  // direto seria a autorização por recurso contornável por quem souber a URL.
+  'readmodel',
+] as const
 
 /** O que o perfil padrão publica, e só. */
 const PUBLISHED: Readonly<Record<string, readonly string[]>> = {
@@ -38,7 +48,17 @@ const PUBLISHED: Readonly<Record<string, readonly string[]>> = {
 }
 
 /** As portas internas que o `curl` do CI tenta e que não podem conectar. */
-const CLOSED_PORTS = ['4010', '4020', '4021', '4030', '4032', '4033', '4040'] as const
+const CLOSED_PORTS = [
+  '4010',
+  '4020',
+  '4021',
+  '4030',
+  '4032',
+  '4033',
+  '4040',
+  // 4050, o modelo de leitura. Oito portas agora, e o laço do CI tenta as oito.
+  '4050',
+] as const
 
 interface ComposeService {
   readonly name: string
@@ -112,6 +132,7 @@ describe('the default profile publishes the gateway and nothing else', () => {
       'pharmacy',
       'postgres',
       'rabbitmq',
+      'readmodel',
       'tls',
     ])
   })

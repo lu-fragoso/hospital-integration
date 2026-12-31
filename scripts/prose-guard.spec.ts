@@ -55,10 +55,12 @@ const ANCHORS_BY_FILE: Readonly<Record<string, number>> = {
   // `waves` (o mesmo número de âncoras) e a seção do Laboratório acrescentou
   // UMA — o N+1 que o irmão mediu, que é o lastro de "nasce com DataLoader".
   'README.md': 27,
-  // 21 na Fase 3, contra 12 na Fase 1. O artefato ganhou a coluna do
-  // Laboratório (bytes por serviço), as rodadas, e a tabela de quedas — uma
-  // linha por serviço morto, com o serviço que quebrou ao lado.
-  'benchmark/patient-history/README.md': 21,
+  // 49 na Fase 4, contra 21 na Fase 3 e 12 na Fase 1. O arquivo deixou de ser
+  // só o custo: a tabela do topo publica as duas estratégias lado a lado, e
+  // três seções novas — uma leitura, o atraso em eventos e o reprocessamento —
+  // trazem os números da solução. O lado do PROBLEMA não encolheu: todas as
+  // âncoras do fan-out continuam lá, porque ele continua executável.
+  'benchmark/patient-history/README.md': 49,
   'benchmark/saga-debuggability/README.md': 25,
   // O ADR-002 é o arquivo mais denso em número do repositório, e isso é a
   // §6.6 funcionando: ele constrange a própria FORMA — toda afirmação

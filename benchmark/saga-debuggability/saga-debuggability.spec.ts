@@ -233,6 +233,9 @@ describe('the graph extractor can fail, which is what makes it worth reading', (
     expect(publishers.get('prescription.created')).toBe('ehr')
     expect(publishers.get('stock.reserved')).toBe('pharmacy')
     expect(publishers.get('saga.compensation.failed')).toBe('orchestrator')
+    // O QUARTO PUBLICADOR, da Fase 4. Ele publica e não assina nada.
+    expect(publishers.get('exam.requested')).toBe('laboratory')
+    expect(publishers.get('exam.reported')).toBe('laboratory')
   })
 
   it('CONSTRUCTED FAILURE: a scan that misses a publisher refuses to publish a smaller graph', () => {
@@ -266,12 +269,38 @@ describe('the graph extractor can fail, which is what makes it worth reading', (
   it('leaves the dead-letter-only event out of both graphs, because nobody reacts to it', () => {
     const graph = choreographyGraph(REPOSITORY_ROOT)
     expect(graph.triples.map((triple) => triple.eventType)).not.toContain(DEAD_LETTER_ONLY)
-    // E os dois fatos terminais que ninguém consome continuam declarados em
-    // vez de desaparecidos.
-    expect([...graph.eventsWithNoSubscriber].sort()).toEqual([
+    // E OS FATOS QUE NENHUM PARTICIPANTE DA SAGA CONSOME continuam declarados
+    // em vez de desaparecidos. Eram dois até a Fase 3; são quatro agora,
+    // porque os dois fatos do Laboratório atravessam o exchange e nenhuma
+    // tabela de reação responde a eles.
+    expect([...graph.eventsNoSagaParticipantReactsTo].sort()).toEqual([
+      'exam.reported',
+      'exam.requested',
       'prescription.fulfilled',
       'prescription.unfulfilled',
     ])
+  })
+
+  it('A FIELD THAT WAS RENAMED: "nobody subscribes" stopped being true in phase 4', () => {
+    // `eventsWithNoSubscriber` dizia a verdade enquanto as tabelas de reação
+    // eram os únicos assinantes do exchange. O modelo de leitura assina SETE
+    // tipos, e quatro deles estão na lista acima — "ninguém assina" virou
+    // falso para todos eles.
+    //
+    // A saída fácil seria pôr o modelo de leitura no grafo; ela foi recusada,
+    // porque o grafo responde "quem precisa conhecer quem PARA A SAGA
+    // FUNCIONAR" e o modelo de leitura não executa passo nenhum. Incluí-lo
+    // mudaria `whoKnowsWhom` e a comparação que o ADR-002 publica.
+    //
+    // O campo mudou de NOME. Esta asserção existe para que a troca apareça no
+    // diff como o que ela é.
+    const graph = choreographyGraph(REPOSITORY_ROOT)
+    expect(graph).not.toHaveProperty('eventsWithNoSubscriber')
+    expect(graph).toHaveProperty('eventsNoSagaParticipantReactsTo')
+    // E o grafo da saga NÃO se moveu por causa disso: o Laboratório publica e
+    // não é assinado por participante nenhum.
+    expect(graph.whoKnowsWhom).toBe(8)
+    expect(graph.triples.every((triple) => triple.publisher !== 'laboratory')).toBe(true)
   })
 
   it('has no service-to-service edge in the orchestration, and says so with a zero', () => {

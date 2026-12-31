@@ -150,6 +150,34 @@ export const POLICY_RULES: readonly PolicyRule[] = [
     relations: ['self'],
     rationale: 'os seus exames — inclusive o empurrado pelo WebSocket',
   },
+  // ─────────────────────────────────────────────────────────────────────
+  // O MODELO DE LEITURA, da Fase 4. DUAS regras, e nenhuma de escrita.
+  //
+  // Quem lê o histórico composto de um paciente é quem lê o prontuário dele:
+  // o médico responsável e o próprio paciente. O FARMACÊUTICO NÃO ESTÁ AQUI,
+  // e a ausência é a mesma decisão da §7.5 — "farmacêutico vê prescrições a
+  // dispensar e nenhum prontuário". O histórico é dado clínico; a receita que
+  // chega ao balcão é outra coisa, e ele continua lendo aquela.
+  //
+  // A relação é calculada do mesmo jeito e pelo mesmo dado: o paciente da
+  // rota. O modelo de leitura NÃO é consultado para autorizar — a decisão
+  // acontece antes dele, com o identificador que veio do caminho.
+  {
+    name: 'physician.patient_history.read',
+    role: 'physician',
+    resource: 'patient_history',
+    action: 'read',
+    relations: ['under_care'],
+    rationale: 'o histórico composto é do paciente sob sua responsabilidade, e de mais ninguém',
+  },
+  {
+    name: 'patient.patient_history.read',
+    role: 'patient',
+    resource: 'patient_history',
+    action: 'read',
+    relations: ['self'],
+    rationale: 'o seu histórico, e nada mais',
+  },
 ]
 
 // ───────────────────────────────────────────────────────────────────────────

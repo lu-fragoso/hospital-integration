@@ -37,8 +37,8 @@ function withoutComments(sql: string): string {
     .join('\n')
 }
 
-describe('the migration set, as it stands in phase 3', () => {
-  it('is the sixteen files, in the order the filenames impose', () => {
+describe('the migration set, as it stands in phase 4', () => {
+  it('is the eighteen files, in the order the filenames impose', () => {
     // Pino literal, não contagem. Uma migration nova é um ato deliberado e tem
     // de aparecer num diff de teste; uma migration que SUMIU tem de ficar
     // vermelha em vez de ser varrida em silêncio.
@@ -59,6 +59,12 @@ describe('the migration set, as it stands in phase 3', () => {
       '013-laboratory-exams-and-reports.sql',
       '014-gateway-role.sql',
       '015-audit-read-access.sql',
+      // AS DUAS DA FASE 4. A 016 desfaz a decisão da Fase 3 de o Laboratório
+      // não ter outbox — ele passou a ter porque o modelo de leitura precisa
+      // dos exames —, e a 017 enche o schema `readmodel`, que a migration 000
+      // criou vazio na Fase 0.
+      '016-laboratory-messaging.sql',
+      '017-readmodel-projection.sql',
     ])
   })
 
@@ -107,6 +113,12 @@ describe('the migration set, as it stands in phase 3', () => {
       // o `REVOKE UPDATE, DELETE` seria reversível por quem ele restringe.
       '014-gateway-role.sql -> admin',
       '015-audit-read-access.sql -> audit_owner',
+      // AS DUAS DA FASE 4, cada uma pelo dono do schema que ela toca. Nenhuma
+      // delas precisa do superusuário: o role `readmodel_app` e o schema
+      // `readmodel` existem desde a migration 000, e é por isso que encher o
+      // schema não é mexer em permissão com dado dentro.
+      '016-laboratory-messaging.sql -> laboratory_app',
+      '017-readmodel-projection.sql -> readmodel_app',
     ])
   })
 
@@ -244,7 +256,7 @@ describe('no domain table carries DEFAULT now()', () => {
     (migration) => !migration.filename.includes('audit') && migration.applyAs !== ADMIN_ROLE,
   )
 
-  it('scans the migrations that create domain tables, and there are ten of them', () => {
+  it('scans the migrations that create domain tables, and there are twelve of them', () => {
     // O piso da varredura. Sem ele, um filtro que parasse de casar deixaria
     // este bloco verde tendo lido zero arquivos.
     expect(domainMigrations.map((migration) => migration.filename)).toEqual([
@@ -263,6 +275,14 @@ describe('no domain table carries DEFAULT now()', () => {
       // `CREATE ROLE` não é delegável), e a 015 toca o schema `audit`, que é a
       // exceção declarada do determinismo. Nenhuma das duas cria tabela de
       // domínio.
+      //
+      // AS DUAS DA FASE 4 ESTÃO, e as duas carregam instante: `occurred_at`
+      // no outbox do Laboratório e no journal do modelo de leitura,
+      // `received_at` nos dois inboxes. NENHUMA tem `DEFAULT now()` — o
+      // instante vem do `Clock` injetado, e é o que permite ao artefato da
+      // §7.3 regenerar byte a byte.
+      '016-laboratory-messaging.sql',
+      '017-readmodel-projection.sql',
     ])
   })
 

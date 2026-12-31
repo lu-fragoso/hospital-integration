@@ -144,7 +144,7 @@ describe('the outbox and the inbox are the same tables in both schemas', () => {
     expect(await columnsOf('saga', 'saga_log')).toEqual(ehr)
   })
 
-  it('describes the outbox identically in ehr, pharmacy and saga', async () => {
+  it('describes the outbox identically in ehr, pharmacy, saga and laboratory', async () => {
     const ehr = await columnsOf('ehr', 'outbox')
     // Piso: uma consulta que devolvesse nada compararia duas listas vazias e
     // ficaria verde.
@@ -155,12 +155,39 @@ describe('the outbox and the inbox are the same tables in both schemas', () => {
     // quem".
     expect(await columnsOf('saga', 'outbox')).toEqual(ehr)
     expect(await columnsOf('saga', 'inbox')).toEqual([])
+    // O LABORATÓRIO GANHOU OUTBOX NA FASE 4, porque o modelo de leitura
+    // precisa dos exames e consome do broker. Ele publica e não consome, e
+    // mesmo assim tem as DUAS tabelas: `packages/messaging` escreve nas duas
+    // com o MESMO SQL não qualificado, e um schema com meia estrutura faria o
+    // pacote funcionar em três serviços e quebrar no quarto.
+    expect(await columnsOf('laboratory', 'outbox')).toEqual(ehr)
+    // E O MODELO DE LEITURA NÃO TEM OUTBOX, pelo motivo simétrico: ele consome
+    // e não publica. Nada reage à saída da projeção.
+    expect(await columnsOf('readmodel', 'outbox')).toEqual([])
   })
 
-  it('describes the inbox identically in ehr and in pharmacy', async () => {
+  it('describes the inbox identically in ehr, pharmacy, laboratory and readmodel', async () => {
     const ehr = await columnsOf('ehr', 'inbox')
     expect(ehr.length).toBe(3)
     expect(await columnsOf('pharmacy', 'inbox')).toEqual(ehr)
+    expect(await columnsOf('laboratory', 'inbox')).toEqual(ehr)
+    expect(await columnsOf('readmodel', 'inbox')).toEqual(ehr)
+  })
+
+  it('gives the read model the three tables the projection needs, and no more', async () => {
+    // O schema `readmodel` nasceu VAZIO na migration 000 e foi preenchido na
+    // 017. A lista é literal: uma tabela nova ali é uma decisão sobre o que o
+    // lado de leitura guarda, e tem de aparecer num diff de teste.
+    const tables = await sql<{ table_name: string }>`
+      SELECT table_name FROM information_schema.tables
+       WHERE table_schema = 'readmodel' ORDER BY table_name
+    `.execute(admin)
+    expect(tables.rows.map((row) => row.table_name)).toEqual([
+      'inbox',
+      'patient_history',
+      'projection_journal',
+      'projection_state',
+    ])
   })
 
   it('CONSTRUCTED FAILURE: the comparison notices a table that differs', async () => {

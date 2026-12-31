@@ -35,6 +35,9 @@ export const BENCHMARK_PORTS = {
   laboratoryHttp: 4930,
   laboratoryGraphql: 4932,
   laboratoryWs: 4933,
+  // O MODELO DE LEITURA, da Fase 4. Mesma faixa própria do benchmark, para
+  // poder rodar enquanto o `docker compose up` (4050) estiver de pé.
+  readModelHttp: 4950,
 } as const
 
 /**
@@ -90,6 +93,13 @@ const SERVICES: readonly ServiceSpecification[] = [
       PHARMACY_GRPC_PORT: String(BENCHMARK_PORTS.pharmacyGrpc),
     },
   },
+  {
+    name: 'readmodel',
+    entry: join('apps', 'readmodel', 'src', 'main.ts'),
+    readyLine: /^readmodel listening: REST \d+$/m,
+    port: BENCHMARK_PORTS.readModelHttp,
+    environment: { READMODEL_HTTP_PORT: String(BENCHMARK_PORTS.readModelHttp) },
+  },
 ]
 
 function start(specification: ServiceSpecification): Promise<ServiceHandle> {
@@ -103,6 +113,13 @@ export interface StartedServices {
   readonly ehr: ServiceHandle
   readonly laboratory: ServiceHandle
   readonly pharmacy: ServiceHandle
+  /**
+   * O MODELO DE LEITURA, da Fase 4. Ele é subido junto com os três e NÃO
+   * depende de nenhum deles — nem na subida, nem depois. É essa independência
+   * que a fase C do medidor transforma em número: com os três mortos, este
+   * processo continua respondendo.
+   */
+  readonly readmodel: ServiceHandle
   stopAll(): Promise<void>
 }
 
@@ -114,14 +131,19 @@ export async function startServices(): Promise<StartedServices> {
   const pharmacy = await start(SERVICES[2] as ServiceSpecification)
   const laboratory = await start(SERVICES[1] as ServiceSpecification)
   const ehr = await start(SERVICES[0] as ServiceSpecification)
+  // O modelo de leitura sobe por último e sem depender de ninguém: a ordem
+  // aqui é indiferente, e o fato de ser indiferente é o ponto.
+  const readmodel = await start(SERVICES[3] as ServiceSpecification)
   return {
     ehr,
     laboratory,
     pharmacy,
+    readmodel,
     stopAll: async (): Promise<void> => {
       await ehr.stop()
       await laboratory.stop()
       await pharmacy.stop()
+      await readmodel.stop()
     },
   }
 }

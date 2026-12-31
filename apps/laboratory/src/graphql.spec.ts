@@ -50,6 +50,7 @@ const commandDependencies = {
   database: connection.database,
   clock: CountingClock.from('2026-03-01T09:00:00.000Z'),
   examIds: new SequenceIdFactory('exam_number', 'EXM-', 5),
+  eventIds: new SequenceIdFactory('event_number', 'EVT-LAB-', 5),
 }
 
 async function listExams(baseUrl: string): Promise<{ readonly exams: readonly unknown[] }> {

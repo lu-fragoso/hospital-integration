@@ -65,6 +65,7 @@ const environment: Readonly<Record<string, string>> = {
   GATEWAY_PHARMACY_HOST: 'pharmacy',
   GATEWAY_LABORATORY_HOST: 'laboratory',
   GATEWAY_ORCHESTRATOR_HOST: 'orchestrator',
+  GATEWAY_READMODEL_HOST: 'readmodel',
   EHR_HTTP_PORT: '4010',
   PHARMACY_HTTP_PORT: '4020',
   PHARMACY_GRPC_PORT: '4021',
@@ -72,6 +73,7 @@ const environment: Readonly<Record<string, string>> = {
   LABORATORY_GRAPHQL_PORT: '4032',
   LABORATORY_WS_PORT: '4033',
   ORCHESTRATOR_HTTP_PORT: '4040',
+  READMODEL_HTTP_PORT: '4050',
 }
 
 /** As rotas COMO O SERVIDOR AS MONTA. É esta lista, e não outra, que é conferida. */
@@ -102,14 +104,14 @@ function concrete(path: string): string {
 describe('every registered surface carries a policy, on all four transports', () => {
   const surfaces = gatewaySurfaces()
 
-  it('enumerates 16 surfaces: 10 REST, 1 GraphQL, 1 WebSocket and 4 gRPC', () => {
+  it('enumerates 17 surfaces: 11 REST, 1 GraphQL, 1 WebSocket and 4 gRPC', () => {
     // OS NÚMEROS SÃO PINADOS porque as duas direções importam. Para baixo:
     // uma lista que encolhesse deixaria o laço verde sobre menos superfície.
     // Para cima: uma superfície nova é uma porta nova da plataforma, e isso é
     // um ato deliberado que tem de aparecer num diff de teste.
-    expect(REST_ROUTES).toHaveLength(10)
+    expect(REST_ROUTES).toHaveLength(11)
     expect(GRPC_SURFACES).toHaveLength(4)
-    expect(surfaces).toHaveLength(16)
+    expect(surfaces).toHaveLength(17)
   })
 
   it('has a policy on every one of them, and never an implicit default', () => {
@@ -119,7 +121,7 @@ describe('every registered surface carries a policy, on all four transports', ()
       expect(surface.policy, surface.operation).toBeDefined()
       expect(['public', 'protected'], surface.operation).toContain(surface.policy.kind)
     }
-    expect(checked).toBe(16)
+    expect(checked).toBe(17)
   })
 
   it('names a real resource and a real action on every protected surface', () => {
@@ -198,7 +200,7 @@ describe('the enumerated list IS the list the server routes on', () => {
       expect(found?.route.path).toBe(route.path)
       matched += 1
     }
-    expect(matched).toBe(10)
+    expect(matched).toBe(11)
   })
 
   it('CONTROL: a path that is not registered does not match', () => {

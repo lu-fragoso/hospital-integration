@@ -1,13 +1,28 @@
 {
   "$comment": [
-    "O CUSTO DA AUTONOMIA DE DADOS, medido. Gerado por",
-    "benchmark/patient-history/run.ts; nao edite a mao.",
+    "O CUSTO DA AUTONOMIA DE DADOS E A RESOLUCAO DELE, medidos lado a",
+    "lado. Gerado por benchmark/patient-history/run.ts; nao edite a mao.",
     "",
-    "Este arquivo e commitado TRES FASES ANTES da solucao. O CQRS chega na",
-    "Fase 4; aqui ha o problema, com evidencia executavel, e nada que o",
-    "resolva. Ver o README ao lado.",
+    "Este arquivo nasceu TRES FASES ANTES da solucao, dizendo \"este e o",
+    "custo; nada neste repositorio o resolve ainda\". A Fase 4 resolveu, e",
+    "a frase saiu do README. O QUE NAO SAIU FOI A ESTRATEGIA fan_out: ela",
+    "continua medida em toda execucao, nao foi removida e nao foi marcada",
+    "como skip. O problema e a solucao ficam lado a lado.",
     "",
-    "A FASE 3 TROUXE O LABORATORIO, e todo numero daqui se moveu: a",
+    "A FASE 4 ACRESCENTOU: strategies.read_model, com uma requisicao, uma",
+    "rodada e UMA leitura no banco (contada pelo driver); staleness, que",
+    "mostra o modelo ATRASADO logo depois da escrita e convergindo so",
+    "quando o consumidor e acionado; reprocessing, que esvazia a projecao",
+    "e a reconstroi do journal, com uma linha envenenada que nao",
+    "sobrevive; e a outra metade das quedas — com os TRES servicos mortos,",
+    "o modelo de leitura continua respondendo.",
+    "",
+    "UM CAMPO FOI SUBSTITUIDO NESTA FASE: comparison.readModel, que dizia",
+    "available:false e nomeava a fase que traria a coluna, virou a propria",
+    "tabela de comparacao. Ele descrevia uma ausencia que deixou de",
+    "existir.",
+    "",
+    "A FASE 3 TROUXE O LABORATORIO, e todo numero do fan-out se moveu: a",
     "pergunta passou a incluir os exames do paciente, servicesThatMustBeUp",
     "foi de 2 para 3 (medido matando um processo de cada vez), o JOIN",
     "negado atravessa tres schemas e a faxina do banco custa mais uma",
@@ -20,20 +35,27 @@
     "tres servicos a composicao e um GRAFO, e no lugar deles estao waves,",
     "requestsOnTheLongestChain, requestsThatCanShareAWave e callsByWave.",
     "",
+    "OS BYTES DAS DUAS COLUNAS NAO SAO COMPARAVEIS, e o campo",
+    "comparison.rows diz isso em vez de deixar o leitor concluir sozinho:",
+    "o fan-out carrega tudo o que os tres servicos devolvem e o modelo de",
+    "leitura carrega exatamente a resposta.",
+    "",
     "Todo numero daqui sai de servidores de verdade, de um Postgres de",
     "verdade e de um broker de verdade. Nenhum relogio entra no arquivo:",
     "as respostas medidas carregam identificadores, estados e dias de",
-    "calendario, e a unidade de toda contagem e discreta."
+    "calendario, e a unidade de toda contagem e discreta — inclusive o",
+    "atraso do modelo de leitura, que e contado em EVENTOS."
   ],
   "question": "the complete history of a patient: every prescription, and for each one whether the pharmacy dispensed it; and every exam, and for each one whether the laboratory reported it",
   "fixture": {
     "patientId": "PAT-0001",
-    "resetConnectionsRequired": 4,
+    "resetConnectionsRequired": 5,
     "resetRoles": [
       "ehr_app",
       "pharmacy_app",
       "saga_app",
-      "laboratory_app"
+      "laboratory_app",
+      "readmodel_app"
     ],
     "whyOneConnectionPerSchema": "no role may touch a schema that is not its own, so even cleaning the demonstration database costs one connection per schema",
     "issuedPrescription": "PRE-00003",
@@ -163,14 +185,147 @@
           "PRE-00003"
         ]
       }
+    },
+    "read_model": {
+      "available": true,
+      "servicesThatMustBeUp": 1,
+      "serviceNames": [
+        "readmodel"
+      ],
+      "requests": 1,
+      "waves": 1,
+      "requestsOnTheLongestChain": 1,
+      "requestsThatCanShareAWave": 1,
+      "callsByWave": [
+        {
+          "wave": 1,
+          "services": [
+            "readmodel"
+          ]
+        }
+      ],
+      "whatOverlapsAndWhatCannot": "nothing overlaps and nothing waits: there is one call. The composition already happened — when the events arrived, not when the question was asked — and what the read model moves is not parallel work, it is work to another moment. The price of that move is the lag this same file publishes in events",
+      "readsToAnswer": 1,
+      "howTheReadsAreCounted": "by difference around the call, on a counter the Kysely driver increments for every statement it executes inside the read model process — never by the harness counting what it believes happened",
+      "responseBytes": {
+        "readmodel": 363,
+        "total": 363
+      },
+      "requestTargetBytes": {
+        "readmodel": 26,
+        "total": 26
+      },
+      "bytesCounted": "response bodies as received, and request targets (path and query string)",
+      "bytesNotCounted": "HTTP headers, TCP framing, and everything the harness does — the counted numbers are cross-checked against the content-length each server declared",
+      "whyTheseBytesAreNotASaving": "the fan-out carries everything the three services return — prescription items, dosage, panel — and the read model carries exactly the answer. The two numbers measure different payloads, so the difference between them is NOT a saving of the strategy. What is comparable is requests, waves, services that must be up and reads",
+      "calls": [
+        {
+          "service": "readmodel",
+          "method": "GET",
+          "target": "/patients/PAT-0001/history",
+          "wave": 1,
+          "status": 200,
+          "requestTargetBytes": 26,
+          "responseBytes": 363,
+          "declaredContentLength": 363
+        }
+      ],
+      "answer": {
+        "entries": [
+          {
+            "kind": "exam",
+            "entryId": "EXM-00001",
+            "status": "resulted",
+            "linkedId": "RPT-00001"
+          },
+          {
+            "kind": "exam",
+            "entryId": "EXM-00002",
+            "status": "collected",
+            "linkedId": null
+          },
+          {
+            "kind": "prescription",
+            "entryId": "PRE-00001",
+            "status": "pending",
+            "linkedId": null
+          },
+          {
+            "kind": "prescription",
+            "entryId": "PRE-00003",
+            "status": "fulfilled",
+            "linkedId": "DSP-00001"
+          }
+        ]
+      },
+      "sameDataGuard": {
+        "comparedAgainst": "the privileged cross-schema query, and the fan-out — the same comparison the other strategy answers to, on the same flattened structure",
+        "agrees": true,
+        "agreesWithTheFanOut": true,
+        "entryIds": [
+          "EXM-00001",
+          "EXM-00002",
+          "PRE-00001",
+          "PRE-00003"
+        ]
+      }
     }
   },
   "comparison": {
-    "readModel": {
-      "available": false,
-      "arrivesInPhase": 4,
-      "note": "there is no second column yet. The read model is built in phase 4, and the fan-out is not deleted when it arrives: both strategies stay side by side in this file"
-    }
+    "sameQuestion": "both strategies answer the question at the top of this file, about the same patient, and the sameDataGuard of each one refuses to publish if they do not agree with the privileged cross-schema query AND with each other",
+    "answeredIdentically": true,
+    "rows": [
+      {
+        "field": "requests",
+        "fanOut": 3,
+        "readModel": 1,
+        "unit": "HTTP requests",
+        "comparable": true,
+        "note": "counted against servers that are up, in both columns"
+      },
+      {
+        "field": "waves",
+        "fanOut": 2,
+        "readModel": 1,
+        "unit": "waves",
+        "comparable": true,
+        "note": "a wave is a dependency, not a latency. Two waves on the left means the pharmacy call cannot start before the EHR answers; one wave on the right means there is nothing to wait for, because the composition already happened"
+      },
+      {
+        "field": "servicesThatMustBeUp",
+        "fanOut": 3,
+        "readModel": 1,
+        "unit": "processes",
+        "comparable": true,
+        "note": "measured by killing processes, in both columns: three on the left, one on the right, and the right one answered with the other three already dead"
+      },
+      {
+        "field": "databaseReadsToAnswer",
+        "fanOut": null,
+        "readModel": 1,
+        "unit": "SQL statements",
+        "comparable": false,
+        "note": "NOT MEASURED on the left. The three services are not instrumented, and counting their statements would mean changing the write side to make the read side look good. The right-hand number is counted by the Kysely driver inside the read model process"
+      },
+      {
+        "field": "responseBytes",
+        "fanOut": 1074,
+        "readModel": 363,
+        "unit": "bytes",
+        "comparable": false,
+        "note": "NOT A SAVING. The fan-out carries everything the three services return — items, dosage, panel — and the read model carries exactly the answer. The difference is a difference of payload, not of strategy, and publishing it as a win would repeat the prose mistake this project already made twice"
+      },
+      {
+        "field": "eventsBehindRightAfterAWrite",
+        "fanOut": 0,
+        "readModel": 3,
+        "unit": "events",
+        "comparable": true,
+        "note": "the price of the right-hand column, and it is the honest one: the fan-out is never behind, and the read model is. It converges only when the consumer is driven"
+      }
+    ],
+    "whatEachOneGetsWrong": "they fail differently, and that is the finding. Between its two waves the fan-out returns a combination the database NEVER held (see tornRead); right after a write the read model returns a state the database DID hold, just not the latest one (see staleness.afterTheWriteBeforeDriving.staleAnswerIsAStateTheDatabaseHeld). Stale and consistent against fresh and torn",
+    "theFanOutIsStillExecutable": "yarn benchmark:patient-history runs BOTH strategies, on every run, and the fan-out is neither removed nor skipped. The problem and the solution stand side by side, which is the whole point of section 7.3"
   },
   "deniedJoin": {
     "statement": "SELECT 'prescription' AS kind, p.id AS entry_id, p.status AS entry_status, d.id AS linked_id FROM ehr.prescriptions p LEFT JOIN pharmacy.dispensations d ON d.prescription_id = p.id WHERE p.patient_id = $1 UNION ALL SELECT 'exam', e.id, e.status, r.id FROM laboratory.exams e LEFT JOIN laboratory.reports r ON r.exam_id = e.id WHERE e.patient_id = $1 ORDER BY kind, entry_id",
@@ -250,6 +405,115 @@
       "consistent": true
     }
   },
+  "staleness": {
+    "measuredIn": "events, never milliseconds: queue depth plus the distance between the journal head and the applied position. Both are counts",
+    "howTheWriteWasMade": "a prescription issued through the EHR and driven to completion on the WRITE side only - the projection consumer was NOT driven between the write and the first look",
+    "beforeTheWrite": {
+      "eventsBehind": 0,
+      "entryIds": [
+        "EXM-00001",
+        "EXM-00002",
+        "PRE-00001"
+      ]
+    },
+    "afterTheWriteBeforeDriving": {
+      "eventsBehind": 3,
+      "queueDepth": 3,
+      "journalHead": 6,
+      "appliedPosition": 6,
+      "entryIds": [
+        "EXM-00001",
+        "EXM-00002",
+        "PRE-00001"
+      ],
+      "knowsTheNewPrescription": false,
+      "writeSideKnowsIt": true,
+      "staleAnswerIsAStateTheDatabaseHeld": true
+    },
+    "afterDrivingTheConsumer": {
+      "drives": 2,
+      "eventsConsumed": 3,
+      "eventsApplied": 3,
+      "eventsBehind": 0,
+      "entryIds": [
+        "EXM-00001",
+        "EXM-00002",
+        "PRE-00001",
+        "PRE-00003"
+      ],
+      "knowsTheNewPrescription": true,
+      "agreesWithThePrivilegedQuery": true
+    },
+    "whatThisCountDoesNotSee": "a fact still sitting in a service outbox, written by the application and not yet published by its relay, is behind too — and this count cannot see it, because readmodel_app reaches no service schema"
+  },
+  "reprocessing": {
+    "describedAs": "the projection emptied and rebuilt from its own journal, by the SAME function that applies an event arriving from the broker",
+    "poisonRow": {
+      "describedAs": "a row written straight into the answer table that no journal entry can produce. A rebuild that merely upserted over the existing rows would leave it there",
+      "entryId": "PRE-00000",
+      "presentBeforeTheRebuild": true,
+      "survivedTheRebuild": false
+    },
+    "rowsBefore": 7,
+    "rowsAfterClear": 0,
+    "rowsAfterReplay": 6,
+    "journalEntriesReplayed": 9,
+    "answerBefore": [
+      {
+        "kind": "exam",
+        "entryId": "EXM-00001",
+        "status": "resulted",
+        "linkedId": "RPT-00001"
+      },
+      {
+        "kind": "exam",
+        "entryId": "EXM-00002",
+        "status": "collected",
+        "linkedId": null
+      },
+      {
+        "kind": "prescription",
+        "entryId": "PRE-00001",
+        "status": "pending",
+        "linkedId": null
+      },
+      {
+        "kind": "prescription",
+        "entryId": "PRE-00003",
+        "status": "fulfilled",
+        "linkedId": "DSP-00001"
+      }
+    ],
+    "answerAfter": [
+      {
+        "kind": "exam",
+        "entryId": "EXM-00001",
+        "status": "resulted",
+        "linkedId": "RPT-00001"
+      },
+      {
+        "kind": "exam",
+        "entryId": "EXM-00002",
+        "status": "collected",
+        "linkedId": null
+      },
+      {
+        "kind": "prescription",
+        "entryId": "PRE-00001",
+        "status": "pending",
+        "linkedId": null
+      },
+      {
+        "kind": "prescription",
+        "entryId": "PRE-00003",
+        "status": "fulfilled",
+        "linkedId": "DSP-00001"
+      }
+    ],
+    "identical": true,
+    "whatThisProves": "the read model is DERIVED. Throw it away and the journal produces it again, row for row. This is the test that separates CQRS from a cache: a cache that loses its content has no way of rebuilding it",
+    "whatThisDoesNotProve": "it does not prove the journal itself can be lost and recovered. The journal is the read side own copy of the facts, and rebuilding WITHOUT it would require the three services to republish - which nothing in this repository does. Declared, not tested"
+  },
   "serviceOutage": {
     "describedAs": "the same fan-out, run once with every service up and then once after killing each service in turn, from the last wave to the first",
     "withEveryServiceUp": {
@@ -277,6 +541,21 @@
         "errorCode": "ECONNREFUSED"
       }
     ],
-    "servicesThatMustBeUp": 3
+    "servicesThatMustBeUp": 3,
+    "readModel": {
+      "describedAs": "the read model asked the same question with the three business services already dead, and then asked again after killing the read model itself",
+      "withTheThreeServicesDown": {
+        "completed": true,
+        "entries": 4,
+        "answerIsTheSameAsWithEverythingUp": true
+      },
+      "whenItIsItselfKilled": {
+        "killed": "readmodel",
+        "completed": false,
+        "failedAtService": "readmodel",
+        "errorCode": "ECONNREFUSED"
+      },
+      "servicesThatMustBeUp": 1
+    }
   }
 }
