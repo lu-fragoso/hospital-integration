@@ -126,6 +126,18 @@ async function main(): Promise<void> {
   })
   const readsAfter = await reads()
   write(`  REST      ${history.status}  ${JSON.stringify(history.body)}`)
+  // UM HISTÓRICO VAZIO AQUI NÃO É DEFEITO, É A PROPRIEDADE DESTA FASE. A
+  // projeção é acionada por CHAMADA, nunca por temporizador: num banco recém
+  // migrado ela está seis eventos atrasada e responde vazio até alguém a
+  // acionar. No perfil padrão a porta de operação dela não é publicada, então
+  // a linha acima só enche depois de `yarn demo:readmodel` com a sobreposição
+  // de desenvolvimento — ou depois do benchmark.
+  if ((history.body as { entries?: unknown[] }).entries?.length === 0) {
+    write(
+      '  the history is EMPTY, and that is the phase: a freshly migrated read model is six ' +
+        'events behind and converges only when its consumer is driven',
+    )
+  }
   write(
     readsBefore === null || readsAfter === null
       ? '  database reads to answer it: the operational port is not published in the default ' +
