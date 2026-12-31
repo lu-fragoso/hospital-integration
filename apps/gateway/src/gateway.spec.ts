@@ -135,6 +135,12 @@ describe('every registered route answers something that is not 404', () => {
       actor: PHYSICIAN_WITH_CARE,
     },
     'GET /exams/:examId': { path: '/exams/EXM-00001', actor: PHYSICIAN_WITH_CARE },
+    // A ROTA DO MODELO DE LEITURA, da Fase 4. Ela é a décima primeira, e a
+    // única que alcança um processo que não é serviço de negócio nenhum.
+    'GET /patients/:patientId/history': {
+      path: '/patients/PAT-0001/history',
+      actor: PHYSICIAN_WITH_CARE,
+    },
     'GET /prescriptions/:prescriptionId': {
       path: '/prescriptions/PRE-00001',
       actor: PHYSICIAN_WITH_CARE,
@@ -178,8 +184,8 @@ describe('every registered route answers something that is not 404', () => {
     })
   }
 
-  it('reached all ten of them', () => {
-    expect(reached).toBe(10)
+  it('reached all eleven of them', () => {
+    expect(reached).toBe(11)
   })
 
   it('CONTROL: a path that is NOT registered answers 404', async () => {

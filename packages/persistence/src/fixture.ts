@@ -7,19 +7,22 @@
 // implementações dela seriam dois estados iniciais.
 //
 // ───────────────────────────────────────────────────────────────────────────
-// SÃO QUATRO CONEXÕES, COM QUATRO ROLES, E ISSO É PARTE DA EVIDÊNCIA DA §7.3.
+// SÃO CINCO CONEXÕES, COM CINCO ROLES, E ISSO É PARTE DA EVIDÊNCIA DA §7.3.
 //
-// Não existe conexão que limpe os quatro schemas: `ehr_app` não alcança
+// Não existe conexão que limpe os cinco schemas: `ehr_app` não alcança
 // `pharmacy`, `pharmacy_app` não alcança `ehr`, `saga_app` — o role do
-// mediador, que a Fase 2 trouxe — não alcança nenhum dos dois, e
-// `laboratory_app` — o terceiro serviço, que a Fase 3 trouxe — não alcança
-// nenhum dos três. Até a FAXINA do banco de demonstração custa uma conexão por
-// schema, e o benchmark grava esse número no `results.json` por isso.
+// mediador, que a Fase 2 trouxe — não alcança nenhum dos dois, `laboratory_app`
+// — o terceiro serviço, que a Fase 3 trouxe — não alcança nenhum dos três, e
+// `readmodel_app` — o lado de leitura, que a Fase 4 trouxe — não alcança
+// nenhum dos quatro. Até a FAXINA do banco de demonstração custa uma conexão
+// por schema, e o benchmark grava esse número no `results.json` por isso.
 //
-// Eram DUAS na Fase 1 e TRÊS na Fase 2. O número sobe porque o sistema ganha
-// schema, não porque a faxina ficou mais cara — e é exatamente esse o custo
-// que a §7.3 manda publicar: cada fronteira nova é mais uma conexão em tudo o
-// que precisa atravessar o sistema inteiro.
+// Eram DUAS na Fase 1, TRÊS na Fase 2 e QUATRO na Fase 3. O número sobe porque
+// o sistema ganha schema, não porque a faxina ficou mais cara — e é exatamente
+// esse o custo que a §7.3 manda publicar: cada fronteira nova é mais uma
+// conexão em tudo o que precisa atravessar o sistema inteiro. O modelo de
+// leitura RESOLVE o custo da LEITURA e não resolve este: ele é mais um schema,
+// e a duplicação de dado que ele traz está declarada no ADR-005.
 //
 // ───────────────────────────────────────────────────────────────────────────
 // O QUE ELE APAGA E O QUE ELE NÃO APAGA.
@@ -76,8 +79,30 @@ export const SEEDED_EXAMS = [
 /** Os laudos que a migration 013 grava. Um só, o do `EXM-00001`. */
 export const SEEDED_REPORTS = ['RPT-00001'] as const
 
+/**
+ * Os fatos que a migration 017 grava no JOURNAL do modelo de leitura.
+ *
+ * Eles são os eventos que teriam produzido as linhas de seed dos outros três
+ * schemas, e existem porque aquelas linhas foram escritas por migration e
+ * nunca passaram por um evento — uma projeção alimentada por evento não tem
+ * como saber delas. A alternativa seria escrever as linhas de
+ * `readmodel.patient_history` à mão, e aí o reprocessamento não as
+ * reproduziria: o teste que separa CQRS de cache ficaria vermelho, com razão.
+ *
+ * Como `SEEDED_STOCK` e `SEEDED_EXAMS`, a lista é conferida contra o TEXTO da
+ * migration por `fixture.spec.ts`.
+ */
+export const SEEDED_JOURNAL = [
+  'EVT-SEED-00001',
+  'EVT-SEED-00002',
+  'EVT-SEED-00003',
+  'EVT-SEED-00004',
+  'EVT-SEED-00005',
+  'EVT-SEED-00006',
+] as const
+
 export interface ResetReport {
-  /** Quantas conexões foram precisas. É quatro, e o motivo está no topo deste arquivo. */
+  /** Quantas conexões foram precisas. É cinco, e o motivo está no topo deste arquivo. */
   readonly connections: number
   readonly roles: readonly string[]
 }
@@ -209,9 +234,17 @@ export async function resetToSeed(environment: Environment): Promise<ResetReport
         exam.status,
       ])
     }
+    // O OUTBOX E O INBOX DA FASE 4. O Laboratório publica desde que o modelo
+    // de leitura passou a precisar dos exames; a faxina os esvazia pelo mesmo
+    // motivo que esvazia os dos outros dois — um evento sobrando de uma
+    // execução seria publicado pela seguinte.
+    await laboratory.query('DELETE FROM laboratory.outbox')
+    await laboratory.query('DELETE FROM laboratory.inbox')
+    await laboratory.query('ALTER TABLE laboratory.outbox ALTER COLUMN sequence RESTART WITH 1')
     await laboratory.query(
       `SELECT setval('laboratory.exam_number',   (SELECT count(*) FROM laboratory.exams)),
-              setval('laboratory.report_number', (SELECT count(*) FROM laboratory.reports))`,
+              setval('laboratory.report_number', (SELECT count(*) FROM laboratory.reports)),
+              setval('laboratory.event_number', 1, false)`,
     )
     await laboratory.query('COMMIT')
   } catch (error) {
@@ -221,8 +254,44 @@ export async function resetToSeed(environment: Environment): Promise<ResetReport
     await laboratory.end()
   }
 
+  // O LADO DE LEITURA. Ele volta ao estado em que a migration 017 o deixou: a
+  // tabela de resposta VAZIA, o journal com os seis fatos de seed e a posição
+  // aplicada em zero.
+  //
+  // A tabela de resposta volta vazia de PROPÓSITO, e não por economia: é a
+  // migration que define o estado inicial, e ali a projeção nasce atrasada em
+  // seis eventos. Devolvê-la "já aplicada" faria a faxina produzir um estado
+  // que o `yarn db:migrate` nunca produz — e aí o benchmark mediria um sistema
+  // que não é o que sobe numa máquina limpa.
+  const readmodel = await connectAs('readmodel_app', environment)
+  try {
+    await readmodel.query('BEGIN')
+    await readmodel.query('DELETE FROM readmodel.patient_history')
+    await readmodel.query('DELETE FROM readmodel.inbox')
+    await readmodel.query(
+      `DELETE FROM readmodel.projection_journal WHERE event_id NOT IN (${quoted([...SEEDED_JOURNAL])})`,
+    )
+    // A `position` do journal é uma IDENTITY, e apagar linhas não a rebobina.
+    // Ela é devolvida ao ponto em que o seed a deixou — contado, não escrito:
+    // um literal aqui teria de ser atualizado junto com a migration, e os dois
+    // discordariam na primeira vez que alguém esquecesse.
+    await readmodel.query(
+      `SELECT setval(pg_get_serial_sequence('readmodel.projection_journal', 'position'),
+                     (SELECT count(*) FROM readmodel.projection_journal))`,
+    )
+    await readmodel.query(
+      `UPDATE readmodel.projection_state SET applied_position = 0 WHERE projection = 'patient_history'`,
+    )
+    await readmodel.query('COMMIT')
+  } catch (error) {
+    await readmodel.query('ROLLBACK').catch(() => undefined)
+    throw error
+  } finally {
+    await readmodel.end()
+  }
+
   return {
-    connections: 4,
-    roles: ['ehr_app', 'pharmacy_app', 'saga_app', 'laboratory_app'],
+    connections: 5,
+    roles: ['ehr_app', 'pharmacy_app', 'saga_app', 'laboratory_app', 'readmodel_app'],
   }
 }

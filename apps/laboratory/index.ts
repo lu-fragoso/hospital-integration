@@ -68,6 +68,7 @@ export { examOf, examsOfPatient, ownerOfExam, type ExamSummary } from './src/que
 export type { LaboratoryDependencies } from './src/dependencies.ts'
 export {
   requestExam,
+  PAYLOAD_VERSION,
   UnknownPanel,
   type ExamRequestDependencies,
   type RequestExamCommand,

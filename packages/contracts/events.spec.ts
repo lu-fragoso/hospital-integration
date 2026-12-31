@@ -46,12 +46,14 @@ const CREATED_PAYLOAD = {
 }
 
 describe('the event catalogue is the one the two variants consume, and nothing more', () => {
-  it('declares the four forward steps and the six the choreography needs', () => {
+  it('declares the four forward steps, the six the choreography needs and the two the projection does', () => {
     expect([...EVENT_TYPES]).toEqual([
       'prescription.created',
       'stock.reserved',
       'dispensation.confirmed',
       'prescription.fulfilled',
+      'exam.requested',
+      'exam.reported',
       'stock.reservation.failed',
       'dispensation.failed',
       'prescription.fulfilment.failed',
@@ -62,7 +64,17 @@ describe('the event catalogue is the one the two variants consume, and nothing m
     ])
   })
 
-  it('has no laboratory and no read-model event: those arrive with their consumers', () => {
+  it('still has no event invented for a consumer that does not exist', () => {
+    // A LISTA ENCOLHEU NA FASE 4, e o que saiu dela é um achado em vez de um
+    // detalhe: `exam.result.ready` continua fora porque quem o assina é um
+    // CLIENTE, mas `exam.requested` e `exam.reported` ENTRARAM, porque o
+    // modelo de leitura passou a assiná-los. A regra nunca foi "nada de
+    // Laboratório no exchange" — era "nenhum evento sem assinante", e a
+    // diferença só apareceu quando o assinante nasceu.
+    //
+    // `patient.history.projected` segue sendo especulação: nada consome a
+    // saída da projeção, e um evento publicado para ninguém poria no grafo
+    // uma aresta que não existe.
     const speculative = ['exam.result.ready', 'patient.history.projected']
     for (const type of speculative) {
       expect(EVENT_TYPES as readonly string[]).not.toContain(type)

@@ -55,6 +55,7 @@ COPY apps/pharmacy/package.json        ./apps/pharmacy/package.json
 COPY apps/laboratory/package.json      ./apps/laboratory/package.json
 COPY apps/orchestrator/package.json    ./apps/orchestrator/package.json
 COPY apps/gateway/package.json         ./apps/gateway/package.json
+COPY apps/readmodel/package.json       ./apps/readmodel/package.json
 
 # `--immutable` falha se o lockfile precisar mudar. Dentro de uma imagem Alpine
 # isso só funciona porque `.yarnrc.yml` declara `supportedArchitectures` com

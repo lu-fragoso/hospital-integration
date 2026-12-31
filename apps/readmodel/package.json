@@ -1,0 +1,17 @@
+{
+  "name": "@hospital/readmodel",
+  "version": "0.1.0",
+  "private": true,
+  "type": "commonjs",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "dependencies": {
+    "@hospital/contracts": "workspace:^",
+    "@hospital/messaging": "workspace:^",
+    "@hospital/persistence": "workspace:^",
+    "@hospital/security": "workspace:^",
+    "kysely": "^0.29.10",
+    "pg": "^8.23.1"
+  }
+}

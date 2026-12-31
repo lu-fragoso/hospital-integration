@@ -9,11 +9,13 @@
 // simétrico: duas superfícies para a mesma operação é a quarta falha deste
 // projeto, e a forma de não cometê-la é não ter a segunda superfície.
 //
-// NÃO HÁ `POST /internal/messaging/pump`, e a ausência é decisão: este serviço
-// não tem outbox nem inbox. Ver `service.ts`.
+// `POST /internal/messaging/pump` EXISTE DESDE A FASE 4. A Fase 3 declarava a
+// ausência dele como decisão — "este serviço não tem outbox nem inbox" —, e o
+// outbox chegou com o consumidor que faltava. Aqui ele drena só o relay: o
+// Laboratório publica e não consome. Ver `service.ts`.
 import type { Kysely } from 'kysely'
 import { ContractViolation, requireObject, requireString } from '@hospital/contracts'
-import type { JsonResponse, Route } from '@hospital/messaging'
+import type { JsonResponse, MessagingPump, Route } from '@hospital/messaging'
 import type { LaboratoryDatabase } from './database.ts'
 import type { LaboratoryDependencies } from './dependencies.ts'
 import {
@@ -93,6 +95,7 @@ export function parseRequestExamBody(raw: unknown): RequestExamCommand {
 export function laboratoryRoutes(
   database: Kysely<LaboratoryDatabase>,
   dependencies: LaboratoryDependencies,
+  pump: MessagingPump<LaboratoryDatabase>,
 ): readonly Route[] {
   return [
     {
@@ -166,6 +169,14 @@ export function laboratoryRoutes(
           parseEmitReportBody(request.params['id'] ?? '', request.body),
         ),
       }),
+    },
+    {
+      // O MESMO CAMINHO DOS OUTROS DOIS SERVIÇOS, e por isso o mesmo nome. A
+      // diferença está em `service.ts`: aqui o pump não tem consumidor, então
+      // `handled` sai sempre vazio e `published` é o que o relay mandou.
+      method: 'POST',
+      path: '/internal/messaging/pump',
+      handler: async () => ({ status: 200, body: await pump.run() }),
     },
   ]
 }

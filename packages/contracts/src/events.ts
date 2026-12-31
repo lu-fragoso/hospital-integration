@@ -40,10 +40,28 @@
 // Declarar aqui um evento cujo único assinante é o próprio publicador poria no
 // grafo uma aresta que não existe.
 //
-// OS EVENTOS DE MODELO DE LEITURA continuam ausentes, pela razão de sempre:
-// contrato de consumidor que não existe é especulação, e o ganho que a §7.7
-// atribui ao monorepo — mudar o contrato e os consumidores no mesmo commit — é
-// o que torna a antecipação desnecessária.
+// A FASE 4 ACRESCENTOU DOIS FATOS DO LABORATORIO, e a frase acima deixou de
+// ser verdade: `exam.requested` e `exam.reported` atravessam o exchange agora,
+// e quem os assina é o MODELO DE LEITURA. Eles entram aqui pela mesma regra
+// que os mantinha fora — "um evento cujo único assinante é o próprio
+// publicador poria no grafo uma aresta que não existe". Passou a haver
+// assinante, e ele não é o publicador.
+//
+// `exam.result.ready` CONTINUA FORA, e a distinção é a que importa: ele é
+// empurrado a um CLIENTE por WebSocket, e cliente não é serviço. Os dois fatos
+// novos são o mesmo exame visto de outro lugar — o que o Laboratório GRAVOU —,
+// e é disso que uma projeção precisa.
+//
+// O QUE ISSO CUSTOU, e está declarado em `benchmark/saga-debuggability/graph.ts`:
+// o grafo "quem conhece quem" é da SAGA, e ele chamava de `eventsWithNoSubscriber`
+// os fatos a que nenhuma tabela de reação responde. Com o modelo de leitura
+// assinando quatro deles, o nome passou a mentir e foi trocado por
+// `eventsNoSagaParticipantReactsTo`.
+//
+// OS EVENTOS DE MODELO DE LEITURA — no sentido de um contrato PRÓPRIO da
+// projeção — continuam ausentes, pela razão de sempre: a projeção consome os
+// fatos que os serviços já publicam, e um segundo vocabulário só para ela
+// seria contrato sem necessidade.
 //
 // AS ROUTING KEYS são declaradas aqui junto com o tipo porque são a mesma
 // decisão: o binding da fila e o `eventType` do envelope têm de concordar, e
@@ -62,6 +80,8 @@ export const EVENT_TYPES = [
   'stock.reserved',
   'dispensation.confirmed',
   'prescription.fulfilled',
+  'exam.requested',
+  'exam.reported',
   'stock.reservation.failed',
   'dispensation.failed',
   'prescription.fulfilment.failed',
@@ -301,5 +321,58 @@ export function parseSagaCompensationFailed(
     step: requireString(payload['step'], 'payload.step'),
     attempts: requireNonNegativeInteger(payload['attempts'], 'payload.attempts'),
     reason: requireString(payload['reason'], 'payload.reason'),
+  }))
+}
+
+// ───────────────────────────────────────────────────────────────────────────
+// OS DOIS EVENTOS DO LABORATÓRIO, da Fase 4.
+//
+// Eles existem porque o MODELO DE LEITURA precisa dos exames, e a projeção
+// consome do broker — não do schema `laboratory`, que `readmodel_app` não
+// alcança. Sem estes dois fatos, o histórico do paciente respondido por uma
+// leitura teria as prescrições e não teria os exames, e o `sameDataGuard` do
+// benchmark recusaria publicar.
+//
+// `correlationId` DELES É O IDENTIFICADOR DO EXAME, e não um `sagaId`. O
+// Laboratório não participa de saga nenhuma; o que correlaciona "exame pedido"
+// e "laudo emitido" é o exame. Um `correlationId` vazio não é opção — o
+// envelope o recusa — e inventar uma saga para preenchê-lo seria pôr no
+// artefato uma correlação que não existe.
+//
+// ELES SÃO ACRESCENTADOS NO FIM DO ARQUIVO DE PROPÓSITO. Os dois patches de
+// `benchmark/saga-debuggability/fifth-step/` aplicam-se a este arquivo, e
+// qualquer inserção no meio das regiões que eles tocam os faria deixar de
+// aplicar — caso em que o gerador do `saga-debuggability` RECUSA publicar.
+
+export interface ExamRequested {
+  readonly examId: string
+  readonly patientId: string
+  readonly panelCode: string
+  /** Dia de calendário, `YYYY-MM-DD`. Fato clínico, não carimbo de sistema. */
+  readonly requestedOn: string
+}
+
+export interface ExamReported {
+  readonly examId: string
+  readonly patientId: string
+  readonly reportId: string
+  readonly reportedOn: string
+}
+
+export function parseExamRequested(raw: unknown): EventEnvelope<'exam.requested', ExamRequested> {
+  return parseEnvelope(raw, 'exam.requested', (payload) => ({
+    examId: requireString(payload['examId'], 'payload.examId'),
+    patientId: requireString(payload['patientId'], 'payload.patientId'),
+    panelCode: requireString(payload['panelCode'], 'payload.panelCode'),
+    requestedOn: requireString(payload['requestedOn'], 'payload.requestedOn'),
+  }))
+}
+
+export function parseExamReported(raw: unknown): EventEnvelope<'exam.reported', ExamReported> {
+  return parseEnvelope(raw, 'exam.reported', (payload) => ({
+    examId: requireString(payload['examId'], 'payload.examId'),
+    patientId: requireString(payload['patientId'], 'payload.patientId'),
+    reportId: requireString(payload['reportId'], 'payload.reportId'),
+    reportedOn: requireString(payload['reportedOn'], 'payload.reportedOn'),
   }))
 }

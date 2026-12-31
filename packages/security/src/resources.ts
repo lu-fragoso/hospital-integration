@@ -33,8 +33,25 @@ export function isRole(value: string): value is Role {
  * conformidade pode compará-los em vez de testar três coisas diferentes.
  * `pharmacy_command` é o quarto transporte (gRPC) e está sobre outro recurso:
  * os comandos de estoque e dispensação da Farmácia.
+ *
+ * `patient_history` É O QUINTO, E CHEGOU COM A FASE 4. Ele não é "prescrição
+ * mais exame": é uma VISÃO, derivada por projeção, e tem política própria
+ * porque a pergunta que ele responde é outra. A alternativa — reaproveitar
+ * `patient_record` — faria o farmacêutico, que não lê prontuário, herdar a
+ * negação certa pelo motivo errado, e faria qualquer mudança futura na
+ * política de prontuário mexer no modelo de leitura sem que ninguém notasse.
+ *
+ * ELE NÃO TEM NENHUMA REGRA DE ESCRITA, e a ausência é a decisão: um modelo de
+ * leitura só se escreve por evento. Uma rota de escrita aqui seria o lado de
+ * leitura aceitando comando, que é o oposto de CQRS.
  */
-export const RESOURCES = ['patient_record', 'prescription', 'exam', 'pharmacy_command'] as const
+export const RESOURCES = [
+  'patient_record',
+  'prescription',
+  'exam',
+  'pharmacy_command',
+  'patient_history',
+] as const
 export type Resource = (typeof RESOURCES)[number]
 
 /** Ler e escrever. Dois verbos, porque um terceiro sem caso de uso é matriz inflada. */

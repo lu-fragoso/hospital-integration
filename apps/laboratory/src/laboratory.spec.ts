@@ -6,6 +6,7 @@
 // a travessia. O teste assere o SQLSTATE, nunca a mensagem — texto muda com
 // locale e versão do servidor.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { sql } from 'kysely'
 import { connectAs, localEnvironment, resetToSeed } from '@hospital/persistence'
 import { CountingClock, SequenceIdFactory } from '@hospital/messaging'
 import { ContractViolation } from '@hospital/contracts'
@@ -31,12 +32,14 @@ const dependencies: ReportEmissionDependencies = {
   database: connection.database,
   clock: CountingClock.from('2026-03-01T09:00:00.000Z'),
   reportIds: new SequenceIdFactory('report_number', 'RPT-', 5),
+  eventIds: new SequenceIdFactory('event_number', 'EVT-LAB-', 5),
   hub,
 }
 const requestDependencies = {
   database: connection.database,
   clock: dependencies.clock,
   examIds: new SequenceIdFactory('exam_number', 'EXM-', 5),
+  eventIds: dependencies.eventIds,
 }
 
 beforeAll(async () => {
@@ -164,6 +167,95 @@ describe('requesting an exam', () => {
         requestedOn: '2026-03-01T09:00:00.000Z',
       }),
     ).rejects.toThrow(ContractViolation)
+  })
+})
+
+describe('the two facts the laboratory publishes, in the same transaction as the effect', () => {
+  // ESTE BLOCO NASCEU DE UMA MUTAÇÃO QUE SOBREVIVEU.
+  //
+  // A mutação era "o Laboratório para de publicar `exam.reported`" — apagar a
+  // chamada a `appendToOutbox` e deixar o envelope montado. O extrator do
+  // `saga-debuggability` continuou verde, com razão: ele varre o FONTE atrás de
+  // `eventType: '<tipo>'`, e o literal continuava lá. E o benchmark da §7.3
+  // também continuou verde, porque ele não emite laudo nenhum — o laudo do
+  // seed já está no journal.
+  //
+  // Nada pegava. Este bloco pega, e pelo caminho mais direto que existe: a
+  // LINHA NO OUTBOX, lida do banco depois do comando.
+  async function outboxRows(): Promise<readonly { event_type: string; payload: Record<string, unknown> }[]> {
+    const result = await sql<{ event_type: string; payload: Record<string, unknown> }>`
+      SELECT event_type, payload FROM laboratory.outbox ORDER BY sequence
+    `.execute(connection.database)
+    return result.rows
+  }
+
+  it('requesting an exam leaves exam.requested in the outbox', async () => {
+    await resetToSeed(environment)
+    expect(await outboxRows()).toEqual([])
+    const requested = await requestExam(requestDependencies, {
+      patientId: 'PAT-0001',
+      panelCode: 'PNL-0001',
+      requestedOn: '2026-03-01',
+    })
+    const rows = await outboxRows()
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.event_type).toBe('exam.requested')
+    expect(rows[0]?.payload).toEqual({
+      examId: requested.examId,
+      patientId: 'PAT-0001',
+      panelCode: 'PNL-0001',
+      requestedOn: '2026-03-01',
+    })
+    await resetToSeed(environment)
+  })
+
+  it('emitting a report leaves exam.reported in the outbox, with the patient in it', async () => {
+    // O PACIENTE VIAJA NO PAYLOAD, e não é redundância: a projeção precisa
+    // dele para criar a linha, e o Laboratório é quem o tem. É a assimetria
+    // que a Farmácia não consegue repetir — ela não sabe o que é um paciente —,
+    // e é por isso que a projeção depende da ordem causal do lado de escrita.
+    await resetToSeed(environment)
+    const outcome = await emitReport(dependencies, {
+      examId: 'EXM-00002',
+      conclusion: 'Within the synthetic reference range',
+      signedBy: 'CRM/MG 100001',
+      reportedOn: '2026-03-01',
+      measurements: [{ analyteCode: 'ANA-0003', value: '85.000' }],
+    })
+    const rows = await outboxRows()
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.event_type).toBe('exam.reported')
+    expect(rows[0]?.payload).toEqual({
+      examId: 'EXM-00002',
+      patientId: 'PAT-0001',
+      reportId: outcome.reportId,
+      reportedOn: '2026-03-01',
+    })
+    await resetToSeed(environment)
+  })
+
+  it('CONTROL: a refused command leaves NOTHING in the outbox', async () => {
+    // O outbox é transacional, e isto é o que essa palavra significa: um
+    // comando que o domínio recusa não deixa o fato para trás. Sem este
+    // controle, "o fato está no outbox" poderia significar "este outbox
+    // recebe tudo o que passa por perto".
+    await resetToSeed(environment)
+    await expect(
+      requestExam(requestDependencies, {
+        patientId: 'PAT-0001',
+        panelCode: 'PNL-9999',
+        requestedOn: '2026-03-01',
+      }),
+    ).rejects.toThrow(UnknownPanel)
+    expect(await outboxRows()).toEqual([])
+    await resetToSeed(environment)
+  })
+
+  it('and the inbox of this service stays empty, because it publishes and does not consume', async () => {
+    const inbox = await sql<{ total: string }>`
+      SELECT count(*)::text AS total FROM laboratory.inbox
+    `.execute(connection.database)
+    expect(inbox.rows[0]?.total).toBe('0')
   })
 })
 

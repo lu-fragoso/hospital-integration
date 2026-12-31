@@ -68,7 +68,8 @@ jobs:
       # `supportedArchitectures` com linux/musl — ver o comentário lá.
       - run: yarn install --immutable
 
-      # SEIS CONTAINERS, com as imagens dos QUATRO processos CONSTRUÍDAS aqui.
+      # NOVE CONTAINERS, com as imagens dos CINCO processos CONSTRUÍDAS aqui —
+      # seis, contando o `tls`, que roda uma vez e termina.
       # Um Dockerfile que só é exercitado na máquina de quem o escreveu é um
       # Dockerfile que quebra no dia em que alguém mais precisa dele — e o modo
       # de falha típico é o `.proto`, que é lido em RUNTIME e some quando a
@@ -81,7 +82,7 @@ jobs:
       # a afirmação do README é falsa e o build para aqui.
       - name: the services publish no host port, and the gateway does
         run: |
-          for port in 4010 4020 4021 4030 4032 4033 4040; do
+          for port in 4010 4020 4021 4030 4032 4033 4040 4050; do
             if curl -sS --max-time 5 "http://localhost:$port/health"; then
               echo "something answered on host port $port: the single-entrance claim is false."
               exit 1
@@ -96,7 +97,7 @@ jobs:
           echo
           # De DENTRO da rede eles respondem, e agora em TLS. O `fetch` do Node
           # não aceita uma CA por chamada; `node:https` aceita.
-          for service in ehr:4010 laboratory:4030 orchestrator:4040; do
+          for service in ehr:4010 laboratory:4030 orchestrator:4040 readmodel:4050; do
             name="${service%%:*}"
             port="${service##*:}"
             docker compose exec -T "$name" node -e "const h=require('https'),f=require('fs');h.get({host:'$name',port:$port,path:'/health',ca:f.readFileSync('/certs/internal-ca.crt')},r=>{let b='';r.on('data',c=>b+=c);r.on('end',()=>console.log('from inside the network, over TLS:', b))})"

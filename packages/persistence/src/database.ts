@@ -104,11 +104,33 @@ export function poolAs(
 }
 
 /**
+ * O QUE OBSERVAR NUMA CONEXÃO TIPADA.
+ *
+ * `onQuery` é chamado pelo PRÓPRIO Kysely a cada consulta executada, e existe
+ * por um motivo que a Fase 4 trouxe: o modelo de leitura alega responder o
+ * histórico completo de um paciente por UMA leitura, e esse número precisa ser
+ * CONTADO em vez de afirmado. Contá-lo no código da consulta contaria o que o
+ * autor acha que aconteceu; contá-lo aqui conta o que o driver executou.
+ *
+ * NÃO É LOG. Não há escrita em arquivo, não há nível, não há formatação: é um
+ * contador, e quem decide o que fazer com ele é quem o passa. Um logger de
+ * verdade aqui seria infraestrutura sem consumidor.
+ */
+export interface DatabaseObservers {
+  readonly onQuery?: (sql: string) => void
+}
+
+/**
  * O handle tipado. `DB` é declarado pelo SERVIÇO, não aqui: cada um conhece as
  * suas tabelas e nenhum conhece as do outro — que é a mesma fronteira do banco
  * repetida no tipo.
  */
-export function databaseFor<DB>(role: MigrationRole, pool: Pool, environment: Environment): Kysely<DB> {
+export function databaseFor<DB>(
+  role: MigrationRole,
+  pool: Pool,
+  environment: Environment,
+  observers: DatabaseObservers = {},
+): Kysely<DB> {
   const expectedLoginName = loginNameOf(role, environment)
 
   // ───────────────────────────────────────────────────────────────────────
@@ -130,6 +152,13 @@ export function databaseFor<DB>(role: MigrationRole, pool: Pool, environment: En
   })
 
   return new Kysely<DB>({
+    ...(observers.onQuery === undefined
+      ? {}
+      : {
+          log: (event): void => {
+            if (event.level === 'query') observers.onQuery?.(event.query.sql)
+          },
+        }),
     dialect: new PostgresDialect({
       pool,
       onCreateConnection: async (connection) => {

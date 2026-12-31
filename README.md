@@ -188,36 +188,98 @@ caminhos é como o que o CI exercita passa a divergir do que o desenvolvedor
 roda. O custo está declarado: um sistema de produção precisaria de um agendador,
 e ele não é desta fase.
 
-### E o custo da autonomia, medido
+### E o custo da autonomia, medido — com a resolução dele ao lado
 
-`benchmark/patient-history/` responde "o histórico completo de um paciente" sem
-o `JOIN` que não existe mais, e grava o preço num artefato versionado que
-regenera byte a byte.
+<!-- traceability:readmodel.cqrs --> `benchmark/patient-history/` responde "o histórico completo de um paciente" de **duas** formas, e mede as duas em toda execução: o `fan_out`, que é o custo — `3` <!-- hi:results[patient-history].strategies.fan_out.requests --> requisições contra `3` <!-- hi:results[patient-history].strategies.fan_out.servicesThatMustBeUp --> serviços —, e o `read_model`, que é o CQRS da Fase 4 — `1` <!-- hi:results[patient-history].strategies.read_model.requests --> requisição, `1` <!-- hi:results[patient-history].strategies.read_model.readsToAnswer --> leitura no banco, e `3` <!-- hi:results[patient-history].staleness.afterTheWriteBeforeDriving.eventsBehind --> eventos de atraso logo depois da escrita.
 
-| | |
-|---|---|
-| Requisições | `3` <!-- hi:results[patient-history].strategies.fan_out.requests --> |
-| Rodadas | `2` <!-- hi:results[patient-history].strategies.fan_out.waves --> |
-| Bytes de resposta | `1074` <!-- hi:results[patient-history].strategies.fan_out.responseBytes.total --> |
-| Serviços que precisam estar de pé | `3` <!-- hi:results[patient-history].strategies.fan_out.servicesThatMustBeUp --> |
-| SQLSTATE da consulta negada, gravado dentro do JSON | `42501` <!-- hi:results[patient-history].deniedJoin.sqlstate --> |
+| | `fan_out` | `read_model` |
+|---|---|---|
+| Requisições | `3` <!-- hi:results[patient-history].strategies.fan_out.requests --> | `1` <!-- hi:results[patient-history].strategies.read_model.requests --> |
+| Rodadas | `2` <!-- hi:results[patient-history].strategies.fan_out.waves --> | `1` <!-- hi:results[patient-history].strategies.read_model.waves --> |
+| Serviços que precisam estar de pé | `3` <!-- hi:results[patient-history].strategies.fan_out.servicesThatMustBeUp --> | `1` <!-- hi:results[patient-history].strategies.read_model.servicesThatMustBeUp --> |
+| Leituras no banco para responder | não medido | `1` <!-- hi:results[patient-history].strategies.read_model.readsToAnswer --> |
+| **Eventos de atraso logo após a escrita** | **0** | `3` <!-- hi:results[patient-history].staleness.afterTheWriteBeforeDriving.eventsBehind --> |
 
-**A Fase 3 moveu todos esses números, e mudou a forma do problema.** Com dois
-serviços o fan-out era uma corrente: a Farmácia não tem o conceito de paciente,
-então a lista de prescrições só podia vir do Prontuário. O Laboratório **tem**
-o conceito de paciente — um exame é pedido *para* um paciente —, e por isso a
-chamada a ele não espera ninguém. Três requisições, duas rodadas: o terceiro
-serviço acrescentou uma chamada e **não** acrescentou profundidade. O que cresce
-com os serviços é o que machuca, e é o número de baixo.
+**A última linha é o preço, e ela está na mesma tabela de propósito.** Uma
+comparação que publicasse só as quatro primeiras seria propaganda. E os **bytes
+não entram nesta tabela**: o fan-out carrega tudo o que os três serviços
+devolvem e o modelo de leitura carrega exatamente a resposta, então a diferença
+é de *payload* e não de estratégia — o artefato marca aquela linha como
+`comparable: false`.
 
-A **leitura rasgada** está lá também, forçada por barreira explícita e não por
-corrida, com o controle que mostra que sem a escrita interleavada o resultado é
-consistente. E o número de serviços foi medido **matando um processo de cada
-vez**, com o artefato registrando, em cada queda, **qual** serviço quebrou —
-três falhas no mesmo lugar também contariam três.
+**O fan-out NÃO foi apagado.** Ele continua medido, em toda execução, e o
+`results.json` tem as duas colunas. Quem chegar no fim ainda roda o problema.
 
-O README daquele diretório diz, neste commit: *"este é o custo; nada neste
-repositório o resolve ainda"*.
+**O lado do problema**, inteiro: a consulta é recusada pelo Postgres com o
+SQLSTATE `42501` <!-- hi:results[patient-history].deniedJoin.sqlstate -->, e a
+recusa é gravada dentro do JSON; a **leitura rasgada** é forçada por barreira
+explícita e não por corrida, com controle; e os serviços que precisam estar de
+pé foram contados **matando um processo de cada vez**, com o artefato
+registrando qual serviço quebrou em cada queda.
+
+**O lado da solução**, com o preço colado: logo depois da escrita o modelo de
+leitura está `3` <!-- hi:results[patient-history].staleness.afterTheWriteBeforeDriving.eventsBehind -->
+eventos atrasado e **não conhece** a prescrição nova — e o gerador recusa
+publicar se esse número for zero. Ele converge quando o consumidor é acionado, e
+não antes. A projeção reconstruída do zero devolve o mesmo modelo, com
+`0` <!-- hi:results[patient-history].reprocessing.rowsAfterClear --> linhas na
+tabela entre o esvaziamento e a reaplicação — sem esse zero, CQRS é cache.
+
+**E o achado que não estava no enunciado:** as duas estratégias erram de formas
+diferentes. O fan-out devolve uma combinação que o banco **nunca teve**; o
+modelo de leitura devolve um estado que o banco **teve**, só que não o último.
+*Atrasada e consistente* contra *fresca e rasgada*.
+
+`yarn demo:readmodel`, contra os containers de pé. **Saída real**, colada de uma
+execução — e repare na ORDEM dos passos, que é a demonstração inteira:
+
+```
+1. EVERYTHING QUIET FIRST. The read model is driven until it has nothing left.
+  eventsBehind 0  (queue 0, journal 6, applied 6)
+  history      EXM-00001:resulted/RPT-00001  EXM-00002:collected  PRE-00001:pending
+
+2. A WRITE, and the WRITE SIDE ONLY is pumped. The projection is NOT driven.
+  the EHR answered PRE-00003 as "pending"
+
+3. NOW LOOK. This is the inconsistency, and it is the point of the phase.
+  eventsBehind 3  (queue 3, journal 6, applied 6)
+  history      EXM-00001:resulted/RPT-00001  EXM-00002:collected  PRE-00001:pending
+  the read model DOES NOT KNOW PRE-00003, and the write side does
+
+4. DRIVE THE CONSUMER. Nothing else changed between step 3 and here.
+  applied 3 journal entries
+  eventsBehind 0
+  history      EXM-00001:resulted/RPT-00001  EXM-00002:collected  PRE-00001:pending  PRE-00003:fulfilled/DSP-00001
+
+5. REPROCESSING. The projection is emptied and rebuilt from its own journal.
+  rows 6 -> 0 (emptied) -> 6, replaying 9 journal entries
+  history      EXM-00001:resulted/RPT-00001  EXM-00002:collected  PRE-00001:pending  PRE-00003:fulfilled/DSP-00001
+  identical to before the rebuild: yes
+```
+
+**O passo 3 é o que quase todo material pula.** Se o passo 4 acontecesse antes
+dele, tudo ficaria verde sobre um modelo sempre fresco — e a prova de que a
+inconsistência existe viraria uma frase.
+
+**E o passo 5 é o que separa CQRS de cache.** O `0` no meio não é cosmético: a
+projeção é idempotente, então reaplicar por cima das linhas antigas devolveria
+o mesmo resultado sem nunca ter reconstruído nada.
+
+E a mesma leitura **atrás da entrada única**, com token real do Keycloak
+(`yarn demo:gateway`, com a sobreposição de desenvolvimento para o contador de
+leituras ser alcançável):
+
+```
+2b. THE COMPOSED PATIENT HISTORY, through the gateway, in ONE request.
+  REST      200  {"patientId":"PAT-0001","entries":[{"kind":"exam","entryId":"EXM-00001","status":"resulted","linkedId":"RPT-00001"},{"kind":"exam","entryId":"EXM-00002","status":"collected","linkedId":null},{"kind":"prescription","entryId":"PRE-00001","status":"pending","linkedId":null},{"kind":"prescription","entryId":"PRE-00003","status":"fulfilled","linkedId":"DSP-00001"}]}
+  database reads to answer it: 1   (counted by the Kysely driver inside the read model process)
+  and for a physician responsible for somebody else: 403 {"error":{"name":"Forbidden","policy":"deny:patient_history.read","message":"forbidden"}}
+  the denial cost 0 reads of the read model: the decision happens BEFORE it is touched
+```
+
+**A última linha é uma propriedade de segurança, não de desempenho.** Se uma
+negação custasse uma leitura, o gateway estaria lendo o recurso para decidir se
+pode lê-lo.
 
 ### O Laboratório, e os três transportes dele
 
@@ -478,8 +540,9 @@ na linha dele — há um guarda que a recusa, em `docs/traceability.json`, campo
 > A visão composta do **Laboratório** (exame + paciente + requisitante +
 > anteriores) e o **histórico completo do paciente** são duas coisas
 > diferentes, e confundi-las desmonta a narrativa. A primeira é intra-serviço e
-> é o caso do GraphQL. A segunda atravessa serviços e é o caso do CQRS — que
-> ainda não existe aqui.
+> é o caso do GraphQL. A segunda atravessa serviços e é o caso do CQRS, que
+> existe desde a Fase 4 — num processo próprio, num schema próprio, alimentado
+> por evento e **atrasado por construção**.
 
 ## O que existe neste commit
 
@@ -489,7 +552,7 @@ na linha dele — há um guarda que a recusa, em `docs/traceability.json`, campo
 | Postgres com um schema e um role por serviço, sem concessão cruzada | **Construído** |
 | Trilha de auditoria append-only imposta por `REVOKE`, com dono separado | **Construído** |
 | Migrations SQL aplicadas **cada uma pelo role que a declara** | **Construído** |
-| Contratos de prescrição (`.proto`) e os quatro eventos do caminho feliz | **Construído** |
+| Contratos de prescrição (`.proto`) e os treze eventos que atravessam o exchange | **Construído** |
 | Agregado `Prescription`, portado do `clean-vs-ddd` com verificação de deriva | **Construído** |
 | Rastreabilidade mecanizada + guarda de prosa com âncoras | **Construído** |
 | **EHR** — REST de cadastro e emissão, prescrição em forma DDD, schema `ehr` como `ehr_app` | **Construído** |
@@ -497,9 +560,9 @@ na linha dele — há um guarda que a recusa, em `docs/traceability.json`, campo
 | **Outbox transacional** — estado e evento na mesma transação, relay publicando depois | **Construído** |
 | **Inbox com deduplicação** — mensagem de broker e comando gRPC, um mecanismo só | **Construído** |
 | Caminho feliz ponta a ponta, com os serviços em **processos separados** | **Construído** |
-| **`benchmark/patient-history/`** — o custo da autonomia de dados, medido e versionado | **Construído** |
-| Documento de arquitetura, passos 1 a 7, 9 e 10 | **Construído** |
-| `docker compose up --build` com a plataforma inteira: oito serviços de pé, mais o `tls` que termina | **Construído** |
+| **`benchmark/patient-history/`** — o custo da autonomia de dados **e a resolução dele**, lado a lado, medidos e versionados | **Construído** |
+| Documento de arquitetura, passos 1 a 7, 9 e 10 — com o 5 e o 7 reabertos e fechados na Fase 4 | **Construído** |
+| `docker compose up --build` com a plataforma inteira: nove serviços de pé, mais o `tls` que termina | **Construído** |
 | **Os quatro passos e as três compensações como unidades nomeadas**, reusadas pelas duas variantes | **Construído** |
 | **Orquestração** — mediador em processo próprio, com log de saga persistido no schema `saga` | **Construído** |
 | **Coreografia** — cada serviço reage a eventos; **nenhum componente conhece a sequência**, imposto por regra de dependência | **Construído** |
@@ -517,15 +580,20 @@ na linha dele — há um guarda que a recusa, em `docs/traceability.json`, campo
 | **A terceira coluna do `benchmark/patient-history/`** — o fan-out atravessando três serviços | **Construído** |
 | **Gateway** — a única entrada, HTTPS na 4000 e gRPC na 4001, com os quatro processos atrás | **Construído** |
 | **Validação RS256 contra JWKS**, com os dez casos negativos construídos e asseridos pelo código da recusa | **Construído** |
-| **RBAC no nível do recurso** — 72 casas enumeradas contra tabela literal, com a relação como terceira dimensão | **Construído** |
-| **Cobertura de política por construção** — 16 superfícies, e uma sem política é build vermelho | **Construído** |
+| **RBAC no nível do recurso** — 90 casas enumeradas contra tabela literal, com a relação como terceira dimensão | **Construído** |
+| **Cobertura de política por construção** — 17 superfícies, e uma sem política é build vermelho | **Construído** |
 | **Matriz de conformidade entre os quatro transportes** — divergência é falha | **Construído** |
 | **Auditoria de leitura síncrona e fail-closed**, append-only imposta pelo banco | **Construído** |
 | **TLS na borda e para os serviços**, com CA interna gerada na subida e nunca versionada | **Construído** |
 | **Circuit breaker por contagem**, com relógio injetado e o curto-circuito asserido | **Construído** |
 | **Keycloak no compose** com realm de fixture, e emissor local na suíte — com a prova de que as raízes diferem | **Construído** |
 | **ADR-003** (lógico × físico) e **ADR-004** (Yarn 4 + `node-modules`) | **Construído** |
-| **CQRS e modelo de leitura** | **Planejado — Fase 4** |
+| **Modelo de leitura** — schema `readmodel` com role próprio, projeção consumindo do broker, histórico completo em **uma** leitura | **Construído** |
+| **O teste que prova a inconsistência** — logo após a escrita o modelo está atrasado, e converge só quando o consumidor é acionado | **Construído** |
+| **Reprocessamento** — a projeção reconstruída do zero devolve o mesmo modelo, com a tabela comprovadamente esvaziada no meio | **Construído** |
+| **A segunda coluna do `benchmark/patient-history/`**, com o `fan_out` continuando executável ao lado | **Construído** |
+| **Auditoria estendida ao modelo de leitura** — recurso `patient_history`, com a negação registrada e sem custar uma leitura | **Construído** |
+| **ADR-005 — CQRS**, com o preço: atraso, reprocessamento e duplicação de dado | **Construído** |
 | A 4031 (gRPC do Laboratório) | Ainda não implementado |
 | mTLS, vault, política de rede, federação de identidade | Ainda não implementado |
 | Micro frontends | Ainda não implementado |
@@ -581,7 +649,7 @@ dizem **Construído** não são promessa disfarçada de progresso.
 | **Dead-letter queue** | A compensação que falha | Falhar alto em vez de em silêncio, quando o sistema não se resolve sozinho | **Construído na Fase 2** |
 | **API Gateway** | Entrada única | Autenticação, autorização e auditoria antes de rotear | **Construído na Fase 3 — os quatro transportes, e nenhum serviço publica porta** |
 | **Circuit Breaker** | Gateway → serviços | Impedir que um sistema lento derrube a cadeia | **Construído na Fase 3 — por contagem, com relógio injetado, e o curto-circuito é asserido** |
-| **CQRS** | Consultas sobre o histórico do paciente | Separar leitura pesada da escrita transacional | **Planejado — Fase 4** |
+| **CQRS** | Consultas sobre o histórico do paciente | Separar leitura pesada da escrita transacional | **Construído na Fase 4 — uma requisição, uma leitura, e o atraso publicado em eventos** |
 
 As duas variantes de SAGA — **coreografia** e **orquestração** — estão implementadas, sobre os MESMOS sete passos: a única diferença entre elas é quem decide a ordem. Há uma eficiência deliberada nisso: coreografia é o padrão **Broker** e orquestração é o padrão **Mediator**, do Capítulo 6 do livro da disciplina. Uma implementação demonstra dois conteúdos da ementa.
 
@@ -593,12 +661,17 @@ A espinha narrativa do repositório é deliberada, e a ordem no git é parte del
 
 1. **Database per Service** dá autonomia aos serviços — **feito na Fase 0**
 2. ...e **cria** o problema: consulta que cruza serviços deixa de ser um `JOIN` — **demonstrado na Fase 0, com o banco recusando, e medido na Fase 1**: `benchmark/patient-history/results.json` grava a recusa, a leitura rasgada, as requisições, os bytes e os serviços que precisam estar de pé
-3. **CQRS** resolve: um modelo de leitura para o histórico completo do paciente, alimentado por eventos — **Fase 4**
+3. **CQRS** resolve: um modelo de leitura para o histórico completo do paciente, alimentado por eventos — **construído na Fase 4**, e a mesma pergunta passou a ser respondida por `1` <!-- hi:results[patient-history].strategies.read_model.requests --> requisição contra um processo, com `1` <!-- hi:results[patient-history].strategies.read_model.readsToAnswer --> leitura no banco
 
 Demonstrar o problema que a própria decisão criou, e então resolvê-lo, convence
-mais que apresentar CQRS como escolha avulsa. O fan-out **não** é apagado quando
-o modelo de leitura chegar: as duas estratégias ficam lado a lado no mesmo
-artefato, para sempre.
+mais que apresentar CQRS como escolha avulsa. **O fan-out não foi apagado quando
+o modelo de leitura chegou:** as duas estratégias ficam lado a lado no mesmo
+artefato, medidas na mesma execução, para sempre.
+
+E o preço do CQRS está publicado junto com o ganho, no mesmo arquivo: o modelo
+de leitura **fica atrasado**, o atraso é contado em eventos — nunca em
+milissegundos —, o dado fica duplicado, e há uma dependência de ordem que ele
+não elimina. Tudo isso em [`docs/adr-005-cqrs.md`](docs/adr-005-cqrs.md).
 
 ### Persistência: a distinção lógico × físico
 
@@ -648,13 +721,14 @@ apps/ehr/               → prontuário: REST, prescrição em forma DDD, reaç�
 apps/pharmacy/          → farmácia: estoque, reserva, dispensação, compensações, servidor gRPC
 apps/laboratory/        → laboratório: exames e laudos, REST, GraphQL e WebSocket
 apps/orchestrator/      → o MEDIADOR: o único processo que conhece a sequência dos passos
+apps/readmodel/         → o LADO DE LEITURA: projeção, journal e o histórico do paciente em UMA leitura
 packages/contracts/     → .proto de prescrição e compensação, e os eventos das duas variantes
 packages/security/      → a ÚNICA fonte de decisão: JWT, política RBAC, trilha de auditoria, TLS
 packages/domain/        → agregado Prescription, portado do clean-vs-ddd
 packages/messaging/     → outbox, inbox, sessão de broker, dead-letter, relógio injetado
 packages/persistence/   → migrations, roles, runner que aplica como cada role
 packages/saga/          → os 7 passos, o log, as duas variantes e o injetor de falha
-benchmark/              → o custo da autonomia de dados, medido e versionado
+benchmark/              → o custo da autonomia de dados E a resolução dele, medidos lado a lado
 e2e/                    → os serviços exercitados de fora, em processos separados
 scripts/                → guardas: dependência uniforme, rastreabilidade, prosa, origem, cobertura do compilador
 docs/arquitetura/       → o documento em 13 passos, um arquivo por passo
@@ -711,7 +785,7 @@ aparecer no diff.
 
 ```bash
 yarn install --immutable
-docker compose up -d --build --wait   # nove serviços: oito de pé e o `tls`, que termina
+docker compose up -d --build --wait   # dez serviços: nove de pé e o `tls`, que termina
 yarn db:migrate                       # idempotente; roda de novo sem reaplicar nada
 yarn test                             # inclui os testes contra o banco e o broker de verdade
 yarn build                            # tsc --noEmit sobre todos os workspaces
@@ -719,11 +793,12 @@ yarn lint:deps                        # as dez regras de dependência, com as fi
 yarn evidence:denied-join             # a evidência do problema, impressa
 yarn evidence:trust-roots             # as duas raízes de confiança, contra o Keycloak de verdade
 yarn demo:gateway                     # o fluxo autenticado ponta a ponta, com token real
-yarn benchmark:patient-history        # a evidência do problema, medida e versionada
+yarn benchmark:patient-history        # o problema E a solução, medidos lado a lado
+yarn demo:readmodel                   # a inconsistência, a convergência e o reprocessamento, ao vivo
 ```
 
 > **O `tls` é um container que TERMINA, e isso é esperado.** Ele roda uma vez,
-> escreve uma CA interna e cinco certificados em `./.tls`, e sai. Os outros o
+> escreve uma CA interna e seis certificados em `./.tls`, e sai. Os outros o
 > esperam com `service_completed_successfully`. `./.tls` está no `.gitignore`:
 > certificado carrega data de validade dentro e quebraria o repositório sozinho
 > em algum mês.
@@ -735,16 +810,17 @@ falha, com a outra metade ao lado — a 4000, que **responde**.
 ```
 $ docker compose ps --format "table {{.Service}}	{{.Status}}	{{.Ports}}"
 SERVICE        STATUS                    PORTS
-ehr            Up 4 minutes (healthy)
+ehr            Up 24 seconds (healthy)
 gateway        Up 6 seconds (healthy)    0.0.0.0:4000-4001->4000-4001/tcp
-keycloak       Up 26 seconds (healthy)   0.0.0.0:4080->8080/tcp
-laboratory     Up 4 minutes (healthy)
-orchestrator   Up 4 minutes (healthy)
-pharmacy       Up 4 minutes (healthy)
-postgres       Up 4 minutes (healthy)    0.0.0.0:45432->5432/tcp
-rabbitmq       Up 4 minutes (healthy)    0.0.0.0:45672->5672/tcp
+keycloak       Up 31 seconds (healthy)   0.0.0.0:4080->8080/tcp
+laboratory     Up 24 seconds (healthy)
+orchestrator   Up 18 seconds (healthy)
+pharmacy       Up 24 seconds (healthy)
+postgres       Up 32 seconds (healthy)   0.0.0.0:45432->5432/tcp
+rabbitmq       Up 32 seconds (healthy)   0.0.0.0:45672->5672/tcp
+readmodel      Up 24 seconds (healthy)
 
-$ for port in 4010 4020 4021 4030 4032 4033 4040; do curl -s --max-time 4 "http://localhost:$port/health"; done
+$ for port in 4010 4020 4021 4030 4032 4033 4040 4050; do curl -s --max-time 4 "http://localhost:$port/health"; done
 port 4010 did not connect (curl exit=7)
 port 4020 did not connect (curl exit=7)
 port 4021 did not connect (curl exit=7)
@@ -752,6 +828,7 @@ port 4030 did not connect (curl exit=7)
 port 4032 did not connect (curl exit=7)
 port 4033 did not connect (curl exit=7)
 port 4040 did not connect (curl exit=7)
+port 4050 did not connect (curl exit=7)
 
 $ curl -s --max-time 10 --cacert ./.tls/internal-ca.crt https://localhost:4000/health
 {"service":"gateway","status":"up"}
@@ -870,7 +947,7 @@ pequeno e fechado. Cada marco abaixo é **entregável sozinho**.
 | **1 · Fundação** | Monorepo, persistência com roles imposta, contratos do núcleo, documento passos 1–4, CI | **Entregue — tag `m1`** |
 | **2 · Núcleo transacional · MVP** | EHR + Farmácia + SAGA nas duas variantes, a matriz de compensação, a DLQ e a medição de depurabilidade | **Entregue — tag `m2`** |
 | **3 · Integração** | Laboratório + os 4 estilos aplicados + Gateway com autenticação | **Entregue — tag `m3`** |
-| **4 · Leitura e apresentação** | CQRS + micro frontends + trilha de auditoria de leitura | Não iniciado |
+| **4 · Leitura e apresentação** | CQRS + micro frontends + trilha de auditoria de leitura | **Em andamento** — o CQRS está construído e medido; faltam os micro frontends |
 | **5 · Documento completo** | Passos 11–13 e fechamento | Não iniciado |
 
 ### Detalhamento do Marco 1
@@ -901,7 +978,13 @@ pequeno e fechado. Cada marco abaixo é **entregável sozinho**.
 - [x] **M3** — Keycloak no compose, emissor local na suíte, e a prova de que as duas raízes diferem
 - [x] **M3** — ADR-003 (lógico × físico) e ADR-004 (Yarn 4 + `node-modules`)
 - [x] **M3** — Documento de arquitetura, passos 6, 9 e 10
-- [ ] **M4** — CQRS e modelo de leitura, micro frontends
+- [x] **M4** — CQRS: schema `readmodel` com role próprio, projeção consumindo do broker, histórico completo em uma leitura
+- [x] **M4** — O teste que prova a inconsistência: atrasado logo após a escrita, convergindo só quando o consumidor é acionado
+- [x] **M4** — Reprocessamento: a projeção reconstruída do zero devolve o mesmo modelo, com a tabela esvaziada no meio
+- [x] **M4** — A segunda coluna do `benchmark/patient-history/`, com o `fan_out` continuando executável ao lado
+- [x] **M4** — Auditoria de leitura estendida ao modelo de leitura, com a negação registrada
+- [x] **M4** — ADR-005 (CQRS) e os passos 5 e 7 do documento reabertos e fechados
+- [ ] **M4** — Micro frontends
 - [ ] **M5** — Documento de arquitetura passos 11 a 13
 
 ## Decisões adiadas, e o que isso custa agora
@@ -912,18 +995,20 @@ antes da fase que o resolveria.
 
 | Item | Estado hoje |
 |---|---|
-| **Autenticação e autorização** | **Endereçada na Fase 3.** Era a dívida que o `api-styles-lab` **e** o `micro-frontends-4-ways` adiaram para cá, e ela foi paga: validação RS256 contra JWKS com os dez casos negativos construídos, RBAC no nível do **recurso** com 72 casas enumeradas, cobertura de política sobre as 16 superfícies registradas, matriz de conformidade entre os quatro transportes, auditoria de leitura síncrona e fail-closed, TLS na borda e para os serviços, e circuit breaker por contagem. **O que continua em aberto está nas três linhas abaixo**, nomeado, em vez de escondido atrás da palavra "autenticação" |
+| **Autenticação e autorização** | **Endereçada na Fase 3.** Era a dívida que o `api-styles-lab` **e** o `micro-frontends-4-ways` adiaram para cá, e ela foi paga: validação RS256 contra JWKS com os dez casos negativos construídos, RBAC no nível do **recurso** com 90 casas enumeradas, cobertura de política sobre as 17 superfícies registradas, matriz de conformidade entre os quatro transportes, auditoria de leitura síncrona e fail-closed, TLS na borda e para os serviços, e circuit breaker por contagem. **O que continua em aberto está nas três linhas abaixo**, nomeado, em vez de escondido atrás da palavra "autenticação" |
 | **mTLS, e duas raízes de certificação** | **Em aberto.** O servidor apresenta certificado, o cliente não: o gateway é autenticado pelos serviços pela REDE — eles não publicam porta — e não por certificado de cliente. E a mesma CA interna assina a borda e os serviços; em produção seriam duas raízes. Modelado no [passo 9](docs/arquitetura/09-seguranca.md), com o gatilho: a primeira ponta exposta fora da rede do compose |
 | **Gestão de segredo, e identidade federada** | **Em aberto, e declarado.** Segredos vivem em variável de ambiente do compose, versionada. O realm do Keycloak é fixture: sem federação, sem política de senha, sem MFA, sem rotação operacional de chave — só validação ciente de `kid`, que é o mecanismo, não a operação |
 | **Política de rede entre serviços** | **Em aberto.** "O gateway é a única entrada" é propriedade de **publicação de porta**, não de firewall: qualquer processo dentro da rede do compose alcança qualquer serviço. Fechar isso é política de rede, e ela não existe aqui |
 | **Estado compartilhado entre micro frontends** | **Em aberto.** É o item que a §5.7 do lab irmão adiou para cá; chega na Fase 5 |
+| **Consistência eventual do modelo de leitura** | **Endereçada na Fase 4, e o preço está publicado.** O modelo fica atrasado, o atraso é contado em EVENTOS e nunca em milissegundos, e o benchmark recusa publicar se ele for zero logo após a escrita. O que continua em aberto é o **daemon**: a projeção é acionada por chamada, nunca por temporizador — e isso é limitação E condição da demonstração, porque um consumidor permanente faria a prova da inconsistência virar uma corrida |
+| **Reprocessar sem o journal próprio** | **Em aberto, e estrutural.** O reprocessamento reconstrói do journal que o modelo de leitura guarda; reconstruir SEM ele exigiria que os três serviços republicassem, e nada aqui faz isso. `readmodel_app` não alcança o outbox de serviço nenhum — é a fronteira do repositório aparecendo no custo do CQRS, e o preço dela é dado duplicado em três lugares |
 | Latência medida neste repositório | <!-- traceability:measurement.latency --> Em aberto, e **ainda não medido**: é o único caminho para a palavra "latência" entrar numa justificativa daqui, e o artefato que a sustentaria seria `benchmark/latency/results.json`, amostrado e declaradamente fora do guarda de `git diff` |
 | **DLQ para mensagem envenenada** | **Construída na Fase 2.** As filas dos dois serviços são declaradas com `x-dead-letter-exchange`, e uma compensação que esgota as tentativas pinadas é recusada sem requeue — o BROKER a roteia para a DLQ. O que continua em aberto é o outro lado: **nada consome a DLQ**, e tirar uma mensagem de lá é trabalho humano |
 | **Agendador que aciona o relay** | Em aberto. O `pump` é chamado, nunca agendado. Em produção viria de um agendador ou de um consumidor permanente; aqui não há daemon, e um temporizador no container faria a saída colada acima depender de relógio |
 | Separação física dos bancos | Modelada no passo 6, com gatilho nomeado. Construída: não |
 | Serviço de Agendamento | Extensão futura. Nada neste repositório depende dele |
-| Relação "sob responsabilidade" como consulta | **Em aberto.** Hoje ela é uma reivindicação do token (`patients_under_care`), porque `gateway_app` não enxerga o schema `ehr` — e isso não escala, e revogar uma responsabilidade exige esperar o token expirar. O gatilho é o modelo de leitura da Fase 4, que vive num schema que não é de serviço nenhum |
-| Posse de recurso sem custo de rede | **Em aberto, e é o preço do ADR-003.** Para decidir `GET /exams/:id` o gateway pergunta ao serviço dono por uma rota interna, porque não pode consultar o banco dele. Uma chamada a mais por recurso identificado. Mesmo gatilho da linha acima |
+| Relação "sob responsabilidade" como consulta | **Em aberto, e o gatilho foi alcançado SEM a mudança ser feita.** Ela continua sendo uma reivindicação do token (`patients_under_care`), porque `gateway_app` não enxerga o schema `ehr`. A Fase 3b declarou que o schema `readmodel` seria o gatilho; ele existe, e a mudança **não** foi feita — autorizar sobre dado atrasado por construção faria revogar uma responsabilidade depender de o consumidor ter sido acionado, e isso é modo de falha de segurança. O gatilho ganhou a condição que faltava: ele vale quando houver projeção SÍNCRONA. Ver [`docs/adr-005-cqrs.md`](docs/adr-005-cqrs.md) |
+| Posse de recurso sem custo de rede | **Em aberto, e é o preço do ADR-003.** Para decidir `GET /exams/:id` o gateway pergunta ao serviço dono por uma rota interna, porque não pode consultar o banco dele. Uma chamada a mais por recurso identificado. Mesmo gatilho da linha acima — e `gateway_app` continua sem `USAGE` em `readmodel`, de propósito |
 | LGPD além da trilha de auditoria | **Fora, e declarado.** Ver abaixo |
 
 **Sobre LGPD, com estas palavras:** a trilha de auditoria de acesso é **um dos

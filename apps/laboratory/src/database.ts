@@ -77,10 +77,19 @@ export interface MeasurementsTable {
 }
 
 /**
- * O Laboratório NÃO tem `outbox`, `inbox` nem `saga_log`, e a ausência é
- * decisão declarada — ver `src/service.ts`. Ele não participa da saga de
- * prescrição e o fato que ele publica ("resultado pronto") vai para um
- * cliente por WebSocket, não para um serviço por AMQP.
+ * O Laboratório GANHOU `outbox` e `inbox` NA FASE 4, e continua sem
+ * `saga_log` — a assimetria é a decisão inteira.
+ *
+ * Ele não participa da saga de prescrição e por isso não tem log de saga. Mas
+ * ele passou a PUBLICAR: `exam.requested` e `exam.reported` atravessam o
+ * exchange porque o modelo de leitura precisa dos exames e consome do broker.
+ * O que mudou não foi a opinião sobre outbox — foi a existência de um
+ * consumidor.
+ *
+ * As duas tabelas NÃO aparecem neste tipo, como nos outros dois serviços:
+ * quem escreve nelas é `packages/messaging`, com SQL não qualificado resolvido
+ * por `search_path`. O inbox nasce e fica VAZIO: o Laboratório publica e não
+ * consome.
  */
 export interface LaboratoryDatabase {
   panels: PanelsTable

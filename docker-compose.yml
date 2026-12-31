@@ -33,6 +33,7 @@
 #
 #     docker compose up -d --build
 #     curl http://localhost:4010/health     # não conecta
+#     curl http://localhost:4050/health     # não conecta (o modelo de leitura)
 #
 # Para alcançá-los do host — o `yarn demo:prescription` precisa disso —, há a
 # SOBREPOSIÇÃO de desenvolvimento:
@@ -274,10 +275,15 @@ services:
   # Laboratório não recebe comando de outro serviço nesta fase, e porta sem
   # chamador é capacidade declarada que não existe.
   #
-  # ELE NÃO DEPENDE DO RABBITMQ, e a ausência é decisão: o Laboratório não
-  # participa da saga de prescrição e não tem outbox nem inbox. O único fato
-  # que ele publica vai para um CLIENTE por WebSocket, não para um serviço por
-  # AMQP. Ver `apps/laboratory/src/service.ts` para o custo declarado disso.
+  # ELE PASSOU A DEPENDER DO RABBITMQ NA FASE 4, e a mudança desfaz uma
+  # decisão que estava escrita aqui: "não depende do RabbitMQ, porque não tem
+  # outbox nem inbox". Estava certo, e deixou de estar — o modelo de leitura
+  # precisa dos exames e consome do broker, então os dois fatos do Laboratório
+  # (`exam.requested` e `exam.reported`) atravessam o exchange.
+  #
+  # ELE CONTINUA SEM FILA: publica e não consome. E "resultado pronto" continua
+  # indo para um CLIENTE por WebSocket, não para um serviço por AMQP — ver
+  # `apps/laboratory/src/service.ts`.
   laboratory:
     build:
       context: .
@@ -288,6 +294,8 @@ services:
     environment:
       POSTGRES_HOST: postgres
       POSTGRES_PORT: '5432'
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: '5672'
       LABORATORY_HTTP_PORT: '4030'
       LABORATORY_GRAPHQL_PORT: '4032'
       LABORATORY_WS_PORT: '4033'
@@ -298,6 +306,8 @@ services:
       tls:
         condition: service_completed_successfully
       postgres:
+        condition: service_healthy
+      rabbitmq:
         condition: service_healthy
     healthcheck:
       # HTTPS DESDE A FASE 3b, e com a CA INTERNA passada explicitamente. O
@@ -310,6 +320,59 @@ services:
         - node
         - -e
         - "const h=require('https'),f=require('fs');h.get({host:'127.0.0.1',port:4030,path:'/health',ca:f.readFileSync('/certs/internal-ca.crt')},r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  # ─────────────────────────────────────────────────────────────────────────
+  # O MODELO DE LEITURA — o quinto processo, e o primeiro que é só LEITURA.
+  #
+  #   4050 REST — `GET /patients/:id/history`, respondido por UMA leitura
+  #
+  # Ele conecta ao Postgres como `readmodel_app`, dono do schema `readmodel`,
+  # que não alcança `ehr`, `pharmacy` nem `laboratory` — e é isso que faz dele
+  # CQRS em vez de uma consulta com nome bonito. Tudo o que ele sabe chegou
+  # pelo broker.
+  #
+  # ELE NÃO DEPENDE DE NENHUM DOS TRÊS SERVIÇOS, e a ausência de `depends_on`
+  # para eles é a propriedade que o benchmark mede: com os três mortos, este
+  # processo continua respondendo o histórico completo. Ele não fica certo —
+  # fica atrasado, e o atraso é publicado em eventos, não em milissegundos.
+  #
+  # A FILA DELE É DECLARADA NA SUBIDA, com os sete bindings da projeção.
+  # Declarar fila e binding no consumidor — e não num script de
+  # infraestrutura — é o que faz "o serviço sobe e funciona" ser verdade numa
+  # máquina limpa.
+  readmodel:
+    build:
+      context: .
+      args:
+        SERVICE_ENTRY: apps/readmodel/src/main.ts
+    env_file:
+      - ./env/credentials.env
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: '5432'
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: '5672'
+      READMODEL_HTTP_PORT: '4050'
+      HOSPITAL_TLS_DIR: /certs
+    volumes:
+      - ./.tls:/certs:ro
+    depends_on:
+      tls:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "const h=require('https'),f=require('fs');h.get({host:'127.0.0.1',port:4050,path:'/health',ca:f.readFileSync('/certs/internal-ca.crt')},r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"
       interval: 5s
       timeout: 5s
       retries: 20
@@ -427,6 +490,7 @@ services:
       GATEWAY_PHARMACY_HOST: pharmacy
       GATEWAY_LABORATORY_HOST: laboratory
       GATEWAY_ORCHESTRATOR_HOST: orchestrator
+      GATEWAY_READMODEL_HOST: readmodel
       EHR_HTTP_PORT: '4010'
       PHARMACY_HTTP_PORT: '4020'
       PHARMACY_GRPC_PORT: '4021'
@@ -434,6 +498,7 @@ services:
       LABORATORY_GRAPHQL_PORT: '4032'
       LABORATORY_WS_PORT: '4033'
       ORCHESTRATOR_HTTP_PORT: '4040'
+      READMODEL_HTTP_PORT: '4050'
       GATEWAY_BREAKER_FAILURE_THRESHOLD: '3'
       GATEWAY_BREAKER_OPEN_MILLISECONDS: '5000'
       # O `iss` é o do HOST (ver `KC_HOSTNAME` acima); o JWKS é buscado pelo
@@ -462,6 +527,8 @@ services:
       laboratory:
         condition: service_healthy
       orchestrator:
+        condition: service_healthy
+      readmodel:
         condition: service_healthy
     healthcheck:
       test:

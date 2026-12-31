@@ -22,6 +22,7 @@ import { stripComments } from '../../../scripts/source-scan.ts'
 import {
   resetToSeed,
   SEEDED_EXAMS,
+  SEEDED_JOURNAL,
   SEEDED_PATIENTS,
   SEEDED_PRESCRIPTIONS,
   SEEDED_REPORTS,
@@ -141,6 +142,47 @@ describe('the seeded exams are the ones migration 013 writes', () => {
     const matches = [...pretend.matchAll(/\('(EXM-\d+)',\s*'[^']*',\s*'[^']*',\s*'([a-z]+)'/g)]
     expect(matches).toHaveLength(1)
     expect(matches[0]?.[2]).toBe('resulted')
+  })
+})
+
+/**
+ * Os `event_id` que a migration 017 grava no journal do modelo de leitura,
+ * extraídos do TEXTO dela.
+ *
+ * Mesma defesa de `stockFromMigrations` e `examsFromMigrations`:
+ * `SEEDED_JOURNAL` é consumido pela faxina — ela apaga o que NÃO está nessa
+ * lista — e um literal que pudesse divergir da migration faria o
+ * `resetToSeed` apagar um fato de seed ou preservar um fato de teste, sem nada
+ * ficar vermelho.
+ */
+function journalFromMigrations(): readonly string[] {
+  const sql = readFileSync(join(MIGRATIONS_DIRECTORY, '017-readmodel-projection.sql'), 'utf8')
+  return [...stripComments(sql).matchAll(/'(EVT-SEED-\d+)'/g)]
+    .map((match) => match[1] as string)
+    .sort()
+}
+
+describe('the seeded journal is the one migration 017 writes', () => {
+  it('extracts a floor of rows from the migration text', () => {
+    expect(journalFromMigrations().length).toBe(SEEDED_JOURNAL.length)
+    expect(journalFromMigrations().length).toBeGreaterThanOrEqual(6)
+  })
+
+  it('matches SEEDED_JOURNAL id for id', () => {
+    expect(journalFromMigrations()).toEqual([...SEEDED_JOURNAL])
+  })
+
+  it('seeds the journal and NOT the answer table, which is what makes the rebuild honest', () => {
+    // A migration escreve os FATOS, nunca as linhas de resposta. Se ela
+    // escrevesse as linhas, o reprocessamento não as reproduziria — não há
+    // evento que as produza — e o teste que separa CQRS de cache ficaria
+    // vermelho com razão. Esta varredura é sobre o TEXTO: um `INSERT INTO
+    // readmodel.patient_history` na migration quebra isto.
+    const sql = stripComments(
+      readFileSync(join(MIGRATIONS_DIRECTORY, '017-readmodel-projection.sql'), 'utf8'),
+    )
+    expect(sql).toContain('INSERT INTO readmodel.projection_journal')
+    expect(sql).not.toContain('INSERT INTO readmodel.patient_history')
   })
 })
 
@@ -281,16 +323,72 @@ describe('resetToSeed puts the database back where the migrations left it', () =
     await resetToSeed(environment)
   })
 
-  it('needs four connections, with four roles, because no role reaches two schemas', async () => {
+  it('needs five connections, with five roles, because no role reaches two schemas', async () => {
     // Não é trivialidade: é a evidência da §7.3 aparecendo até na faxina, e o
     // número SOBE a cada fronteira nova — dois na Fase 1, três na Fase 2 (o
-    // mediador), quatro na Fase 3 (o Laboratório). Cada fronteira é mais uma
-    // conexão em tudo o que precisa atravessar o sistema inteiro. O benchmark
-    // grava este número no `results.json`.
+    // mediador), quatro na Fase 3 (o Laboratório), cinco na Fase 4 (o modelo
+    // de leitura). Cada fronteira é mais uma conexão em tudo o que precisa
+    // atravessar o sistema inteiro — e o modelo de leitura, que resolve o
+    // custo da LEITURA, não resolve este. O benchmark grava o número no
+    // `results.json`.
     const report = await resetToSeed(environment)
-    expect(report.connections).toBe(4)
-    expect(report.roles).toEqual(['ehr_app', 'pharmacy_app', 'saga_app', 'laboratory_app'])
+    expect(report.connections).toBe(5)
+    expect(report.roles).toEqual([
+      'ehr_app',
+      'pharmacy_app',
+      'saga_app',
+      'laboratory_app',
+      'readmodel_app',
+    ])
     expect(report.connections).toBe(report.roles.length)
+  })
+
+  it('puts the read model back at the state the migration left: empty answer, journal seeded', async () => {
+    const readmodel = await connectAs('readmodel_app', environment)
+    try {
+      // O que uma execução deixa para trás: linhas de resposta aplicadas, uma
+      // entrada de journal vinda do broker e a posição avançada.
+      await readmodel.query(
+        `INSERT INTO readmodel.patient_history (kind, entry_id, patient_id, status, linked_id)
+         VALUES ('prescription', 'PRE-09999', 'PAT-0001', 'pending', NULL)`,
+      )
+      await readmodel.query(
+        `INSERT INTO readmodel.projection_journal
+           (event_id, event_type, correlation_id, occurred_at, payload_version, payload)
+         VALUES ('EVT-EHR-09999', 'prescription.created', 'SAGA-09999',
+                 '2026-03-01T00:00:00.000Z', 1, '{}')`,
+      )
+      await readmodel.query(
+        "UPDATE readmodel.projection_state SET applied_position = 99 WHERE projection = 'patient_history'",
+      )
+      await resetToSeed(environment)
+
+      const rows = await readmodel.query<{ total: string }>(
+        'SELECT count(*)::text AS total FROM readmodel.patient_history',
+      )
+      expect(rows.rows[0]?.total).toBe('0')
+
+      const journal = await readmodel.query<{ event_id: string }>(
+        'SELECT event_id FROM readmodel.projection_journal ORDER BY position',
+      )
+      expect(journal.rows.map((row) => row.event_id)).toEqual([...SEEDED_JOURNAL])
+
+      const state = await readmodel.query<{ applied_position: string }>(
+        "SELECT applied_position::text FROM readmodel.projection_state WHERE projection = 'patient_history'",
+      )
+      expect(state.rows[0]?.applied_position).toBe('0')
+
+      // A IDENTITY do journal volta ao ponto do seed: a próxima posição é a
+      // sétima. Sem isto, duas execuções do benchmark gravariam posições
+      // diferentes e nada no artefato ficaria estável.
+      const next = await readmodel.query<{ value: string }>(
+        `SELECT nextval(pg_get_serial_sequence('readmodel.projection_journal', 'position'))::text AS value`,
+      )
+      expect(next.rows[0]?.value).toBe(String(SEEDED_JOURNAL.length + 1))
+    } finally {
+      await readmodel.end()
+    }
+    await resetToSeed(environment)
   })
 
   it('puts the laboratory back where the migration left it, exams and reports', async () => {

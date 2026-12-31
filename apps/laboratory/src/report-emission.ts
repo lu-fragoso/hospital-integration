@@ -26,8 +26,8 @@
 // `issued_on` da prescrição. Nenhuma coluna de domínio tem `DEFAULT now()`
 // neste repositório.
 import type { Kysely, Transaction } from 'kysely'
-import { isoUtc, type Clock, type IdFactory } from '@hospital/messaging'
-import { EXAM_RESULT_READY, type ExamResultReady } from '@hospital/contracts'
+import { appendToOutbox, isoUtc, type Clock, type IdFactory } from '@hospital/messaging'
+import { EXAM_RESULT_READY, parseExamReported, type ExamResultReady } from '@hospital/contracts'
 import type { LaboratoryDatabase } from './database.ts'
 import {
   ExamAlreadyReported,
@@ -35,6 +35,7 @@ import {
   MeasurementValueIsNotDecimal,
   UnknownExam,
 } from './errors.ts'
+import { PAYLOAD_VERSION } from './exam-request.ts'
 import type { ResultNotificationHub } from './notifications.ts'
 
 export interface ReportedMeasurement {
@@ -71,6 +72,7 @@ export interface ReportEmissionDependencies {
   readonly database: Kysely<LaboratoryDatabase>
   readonly clock: Clock
   readonly reportIds: IdFactory
+  readonly eventIds: IdFactory
   readonly hub: ResultNotificationHub
 }
 
@@ -187,6 +189,31 @@ async function write(
     .set({ status: 'resulted' })
     .where('id', '=', command.examId)
     .execute()
+
+  // O FATO, NA MESMA TRANSAÇÃO DO EFEITO — e ele é o OUTRO lado da janela que
+  // o comentário do topo declara aberta.
+  //
+  // O empurrão por WebSocket sai DEPOIS do commit e pode se perder; o fato que
+  // o modelo de leitura consome NÃO pode, e é por isso que ele entra no
+  // outbox, aqui dentro. Os dois descrevem o mesmo laudo e têm garantias
+  // diferentes de propósito: um cliente que perde o empurrão relê por
+  // `GET /exams`; uma projeção que perdesse o evento ficaria errada para
+  // sempre.
+  const envelope = {
+    eventId: await dependencies.eventIds.next(transaction),
+    eventType: 'exam.reported' as const,
+    correlationId: exam.id,
+    occurredAt: recordedAt,
+    payloadVersion: PAYLOAD_VERSION,
+    payload: {
+      examId: exam.id,
+      patientId: exam.patient_id,
+      reportId,
+      reportedOn: command.reportedOn,
+    },
+  }
+  parseExamReported(envelope)
+  await appendToOutbox(transaction, envelope)
 
   return {
     reportId,

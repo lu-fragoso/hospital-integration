@@ -52,6 +52,13 @@ services:
       - '4032:4032'
       - '4033:4033'
 
+  # O MODELO DE LEITURA, da Fase 4. A porta é publicada aqui pelo mesmo motivo
+  # que as outras: `yarn demo:readmodel` roda DO HOST e precisa alcançá-lo —
+  # inclusive para acionar o consumidor e mostrar a convergência.
+  readmodel:
+    ports:
+      - '4050:4050'
+
   pharmacy:
     environment:
       HOSPITAL_FAULT_INJECTION: 'on'

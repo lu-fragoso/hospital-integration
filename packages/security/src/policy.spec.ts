@@ -3,8 +3,14 @@
 // A §7.5 pede "a matriz de testes é (papel × recurso × relação) COM OS CASOS
 // DE NEGAÇÃO EXPLÍCITOS — inclusive o que todo mundo esquece: médico lendo
 // paciente que não é dele". Este arquivo é essa matriz, e ela é enumerada em
-// vez de amostrada: 3 papéis × 4 recursos × 2 ações × 3 relações = 72 casas, e
+// vez de amostrada: 3 papéis × 5 recursos × 2 ações × 3 relações = 90 casas, e
 // TODAS têm valor esperado escrito à mão numa tabela literal.
+//
+// ERAM 72 ATÉ A FASE 3. O quinto recurso — `patient_history`, o modelo de
+// leitura — acrescentou 18 casas, e DEZESSEIS delas são negação: só o médico
+// responsável e o próprio paciente leem o histórico composto, e ninguém o
+// escreve. O contador pinado no fim deste arquivo ficou vermelho até a tabela
+// abaixo ser atualizada, que é exatamente o que ele existe para fazer.
 //
 // POR QUE ENUMERAR, E NÃO ESCREVER OS CASOS INTERESSANTES.
 //
@@ -49,6 +55,11 @@ const MATRIX: Readonly<Record<string, string>> = {
   // é também a regra aqui.
   'physician.pharmacy_command.read': 'deny deny deny',
   'physician.pharmacy_command.write': 'deny deny deny',
+  // O HISTÓRICO COMPOSTO segue a mesma regra do prontuário: o paciente sob
+  // responsabilidade, e mais ninguém. `none` é a casa que importa — o
+  // histórico de um paciente que existe e não é dele.
+  'physician.patient_history.read': 'deny allow deny',
+  'physician.patient_history.write': 'deny deny deny',
 
   // ─── FARMACÊUTICO ──────────────────────────────────────────────────────
   // "vê prescrições a dispensar e NENHUM prontuário" — as duas primeiras
@@ -66,6 +77,11 @@ const MATRIX: Readonly<Record<string, string>> = {
   'pharmacist.exam.write': 'deny deny deny',
   'pharmacist.pharmacy_command.read': 'allow allow allow',
   'pharmacist.pharmacy_command.write': 'allow allow allow',
+  // E O HISTÓRICO COMPOSTO É PRONTUÁRIO, não receita. O farmacêutico lê a
+  // receita que chega ao balcão e nada do histórico clínico — a mesma frase
+  // da §7.5 aplicada ao recurso novo.
+  'pharmacist.patient_history.read': 'deny deny deny',
+  'pharmacist.patient_history.write': 'deny deny deny',
 
   // ─── PACIENTE ──────────────────────────────────────────────────────────
   // "vê o SEU registro e nada mais". Primeira coluna `allow`, as outras duas
@@ -78,6 +94,8 @@ const MATRIX: Readonly<Record<string, string>> = {
   'patient.exam.write': 'deny deny deny',
   'patient.pharmacy_command.read': 'deny deny deny',
   'patient.pharmacy_command.write': 'deny deny deny',
+  'patient.patient_history.read': 'allow deny deny',
+  'patient.patient_history.write': 'deny deny deny',
 }
 
 function expected(role: string, resource: string, action: string, relation: Relation): boolean {
@@ -93,17 +111,17 @@ function expected(role: string, resource: string, action: string, relation: Rela
 }
 
 describe('the matrix covers every cell, and the count is pinned', () => {
-  it('has 3 roles, 4 resources, 2 actions and 3 relations', () => {
+  it('has 3 roles, 5 resources, 2 actions and 3 relations', () => {
     // O PINO É CONTRA A ENUMERAÇÃO ENCOLHER. Um papel removido por engano
     // deixaria o laço abaixo verde sobre menos casas, e menos casas é menos
     // asserção com a mesma cara de sucesso.
     expect(ROLES).toHaveLength(3)
-    expect(RESOURCES).toHaveLength(4)
+    expect(RESOURCES).toHaveLength(5)
     expect(ACTIONS).toHaveLength(2)
     expect(RELATIONS).toHaveLength(3)
   })
 
-  it('writes a verdict for all 24 rows and all 72 cells', () => {
+  it('writes a verdict for all 30 rows and all 90 cells', () => {
     expect(Object.keys(MATRIX)).toHaveLength(ROLES.length * RESOURCES.length * ACTIONS.length)
     for (const row of Object.values(MATRIX)) {
       expect(row.split(' ')).toHaveLength(RELATIONS.length)
@@ -121,7 +139,7 @@ describe('the matrix covers every cell, and the count is pinned', () => {
   })
 })
 
-describe('every one of the 72 cells decides what the matrix says', () => {
+describe('every one of the 90 cells decides what the matrix says', () => {
   let cells = 0
   for (const role of ROLES) {
     for (const resource of RESOURCES) {
@@ -137,11 +155,31 @@ describe('every one of the 72 cells decides what the matrix says', () => {
     }
   }
 
-  it('ran all 72 of them', () => {
+  it('ran all 90 of them', () => {
     // O PISO DA ENUMERAÇÃO. Sem ele, um laço que deixasse de iterar — por um
     // filtro, por uma lista vazia — produziria zero casos e o bloco inteiro
     // ficaria verde sem ter decidido nada.
-    expect(cells).toBe(72)
+    expect(cells).toBe(90)
+  })
+})
+
+describe('the read model is readable and never writable', () => {
+  it('has no write rule at all, for any role', () => {
+    // A ASSERÇÃO É SOBRE A AUSÊNCIA DE REGRA, não sobre o resultado. As 18
+    // casas de `patient_history` já são cobertas pela enumeração acima; isto
+    // aqui diz por que seis delas nunca poderiam ser `allow`: não existe
+    // regra de escrita para este recurso, e não existir regra é como negar
+    // acontece neste repositório.
+    //
+    // Um modelo de leitura só se escreve por evento. Uma regra de escrita
+    // aqui seria o lado de leitura aceitando comando — o oposto de CQRS —, e
+    // ela apareceria neste teste antes de aparecer numa rota.
+    const rules = POLICY_RULES.filter((rule) => rule.resource === 'patient_history')
+    expect(rules.map((rule) => rule.name).sort()).toEqual([
+      'patient.patient_history.read',
+      'physician.patient_history.read',
+    ])
+    expect(rules.every((rule) => rule.action === 'read')).toBe(true)
   })
 })
 

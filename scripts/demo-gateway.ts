@@ -96,6 +96,60 @@ async function main(): Promise<void> {
   await socket.close()
   write('')
 
+  // ─── 2b. O MODELO DE LEITURA, da Fase 4 ─────────────────────────────────
+  //
+  // A MESMA PERGUNTA QUE O FAN-OUT RESPONDE EM TRÊS REQUISIÇÕES, por UMA, e
+  // atrás da mesma entrada única.
+  //
+  // O CONTADOR DE LEITURAS É OPERAÇÃO, não superfície pública: ele mora sob
+  // `/internal/` e o gateway deliberadamente não o expõe. No perfil padrão a
+  // porta do modelo de leitura não é publicada ao host — é a mesma propriedade
+  // que o passo 6 desta saída demonstra —, então esta parte da demonstração só
+  // tem número com a sobreposição de desenvolvimento. Quando ela não tiver, a
+  // saída DIZ ISSO em vez de inventar um número.
+  write('2b. THE COMPOSED PATIENT HISTORY, through the gateway, in ONE request.')
+  const readModel = `https://${required(environment, 'READMODEL_HTTP_HOST')}:${required(environment, 'READMODEL_HTTP_PORT')}`
+  const reads = async (): Promise<number | null> => {
+    try {
+      const answer = await jsonCall(`${readModel}/internal/projection/reads`, { ca })
+      return (answer.body as { reads: number }).reads
+    } catch {
+      return null
+    }
+  }
+  // A projeção é acionada por CHAMADA, como todo o resto da mensageria aqui.
+  await jsonCall(`${readModel}/internal/messaging/pump`, { method: 'POST', ca }).catch(() => null)
+  const readsBefore = await reads()
+  const history = await jsonCall(`${gateway}/patients/${PATIENT}/history`, {
+    ca,
+    headers: authorized,
+  })
+  const readsAfter = await reads()
+  write(`  REST      ${history.status}  ${JSON.stringify(history.body)}`)
+  write(
+    readsBefore === null || readsAfter === null
+      ? '  database reads to answer it: the operational port is not published in the default ' +
+          'profile. Run with docker-compose.dev.yml, or read it from benchmark/patient-history'
+      : `  database reads to answer it: ${readsAfter - readsBefore}   ` +
+          '(counted by the Kysely driver inside the read model process)',
+  )
+  const deniedHistory = await jsonCall(`${gateway}/patients/${PATIENT}/history`, {
+    ca,
+    headers: unauthorized,
+  })
+  const readsAfterDenial = await reads()
+  write(
+    `  and for a physician responsible for somebody else: ${deniedHistory.status} ` +
+      `${JSON.stringify(deniedHistory.body)}`,
+  )
+  write(
+    readsAfter === null || readsAfterDenial === null
+      ? '  the denial touches the read model not at all: the decision happens before it is called'
+      : `  the denial cost ${readsAfterDenial - readsAfter} reads of the read model: the ` +
+          'decision happens BEFORE it is touched',
+  )
+  write('')
+
   // ─── 3. A NEGAÇÃO POR RBAC ───────────────────────────────────────────────
   write('3. THE SAME REQUEST, by a physician who is responsible for somebody else.')
   const denied = await jsonCall(`${gateway}/patients/${PATIENT}/exams`, {

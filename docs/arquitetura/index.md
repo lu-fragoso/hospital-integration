@@ -17,9 +17,9 @@ com o sistema inteiro à vista.
 | 2 | Condutores arquiteturais | **Pronto** | 0 |
 | 3 | Estilo arquitetural | **Pronto** — reaberto e fechado na Fase 2, com a comparação entre as duas variantes medida e o ADR-002 publicado | 0, 2 |
 | 4 | Plataforma tecnológica | **Pronto** | 0 |
-| 5 | Visualização lógica | **Pronto** — reescrito na Fase 3 com o Laboratório e os três transportes dele; reabre de novo na Fase 4 | 1, 2, 3 |
-| 6 | Topologia física | **Pronto** | 3 |
-| 7 | Persistência | **Pronto** — reescrito na Fase 3 com as cinco tabelas do schema `laboratory`; reabre de novo na Fase 4 | 1, 2, 3 |
+| 5 | Visualização lógica | **Pronto** — reaberto e fechado na Fase 4 com o modelo de leitura, que é um componente lógico de tipo novo: o primeiro que só lê | 1, 2, 3, 4 |
+| 6 | Topologia física | **Pronto** — ganhou uma linha na Fase 4, com o quinto processo construído | 3, 4 |
+| 7 | Persistência | **Pronto** — reaberto e fechado na Fase 4 com as quatro tabelas do schema `readmodel`, o último que ainda estava vazio desde a Fase 0 | 1, 2, 3, 4 |
 | 8 | Apresentação | Não escrito | 5 |
 | 9 | Segurança | **Pronto** | 3 |
 | 10 | Interoperabilidade | **Pronto** | 3 |

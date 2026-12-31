@@ -97,6 +97,17 @@ let admin: Client
  */
 let gateway: Client
 
+/**
+ * O MODELO DE LEITURA, da Fase 4 — e o bloco dele é o que impede o CQRS deste
+ * repositório de ser uma consulta com nome bonito.
+ *
+ * `readmodel_app` é dono de `readmodel` e NÃO alcança `ehr`, `pharmacy` nem
+ * `laboratory`. É por isso que a projeção consome do BROKER: não existe
+ * caminho de banco que a alimentasse, e o teste abaixo é a prova de que não
+ * existe.
+ */
+let readmodel: Client
+
 beforeAll(async () => {
   // Idempotente: num banco já migrado isto confere os checksums e não reaplica
   // nada. É o que permite rodar a suíte duas vezes seguidas.
@@ -105,10 +116,17 @@ beforeAll(async () => {
   pharmacy = await connectAs('pharmacy_app', environment)
   admin = await connectAs('admin', environment)
   gateway = await connectAs('gateway_app', environment)
+  readmodel = await connectAs('readmodel_app', environment)
 })
 
 afterAll(async () => {
-  await Promise.all([ehr?.end(), pharmacy?.end(), admin?.end(), gateway?.end()])
+  await Promise.all([
+    ehr?.end(),
+    pharmacy?.end(),
+    admin?.end(),
+    gateway?.end(),
+    readmodel?.end(),
+  ])
 })
 
 describe('the connection is who the test says it is', () => {
@@ -352,6 +370,72 @@ describe('the gateway writes the trail and reads no service schema', () => {
   })
 })
 
+describe('the read model is fed by the broker because nothing else can feed it', () => {
+  // ESTE BLOCO É A PROVA DE QUE O CQRS É CQRS. Um modelo de leitura que
+  // pudesse ler o schema dos serviços seria uma consulta com nome bonito: ele
+  // atravessaria exatamente a fronteira que `yarn evidence:denied-join`
+  // demonstra negada, e a projeção, o journal e o atraso em eventos seriam
+  // cerimônia em volta de um `JOIN` que roda.
+  it('readmodel_app is readmodel_app, and is not a superuser', async () => {
+    const identity = await assertConnectedAs(readmodel, 'readmodel_app', 'readmodel_app')
+    expect(identity.currentUser).toBe('readmodel_app')
+    expect(identity.isSuperuser).toBe(false)
+  })
+
+  it('cannot read ehr.prescriptions: 42501', async () => {
+    const error = await denial(readmodel, 'SELECT * FROM ehr.prescriptions')
+    expect(error.code).toBe(INSUFFICIENT_PRIVILEGE)
+  })
+
+  it('cannot read pharmacy.dispensations: 42501', async () => {
+    const error = await denial(readmodel, 'SELECT * FROM pharmacy.dispensations')
+    expect(error.code).toBe(INSUFFICIENT_PRIVILEGE)
+  })
+
+  it('cannot read laboratory.exams: 42501', async () => {
+    const error = await denial(readmodel, 'SELECT * FROM laboratory.exams')
+    expect(error.code).toBe(INSUFFICIENT_PRIVILEGE)
+  })
+
+  it('cannot read another service OUTBOX either, which is why the rebuild needs its own journal', async () => {
+    // A pergunta óbvia sobre o reprocessamento é "por que não reler os
+    // outboxes dos serviços em vez de guardar uma segunda cópia?". Esta é a
+    // resposta, com o código de erro do Postgres: não há como. O preço — dado
+    // duplicado — está no ADR-005.
+    expect((await denial(readmodel, 'SELECT * FROM ehr.outbox')).code).toBe(INSUFFICIENT_PRIVILEGE)
+    expect((await denial(readmodel, 'SELECT * FROM laboratory.outbox')).code).toBe(
+      INSUFFICIENT_PRIVILEGE,
+    )
+  })
+
+  it('CONTROL: it reads and writes its OWN schema, so the denials are about the others', async () => {
+    // Sem este controle, as cinco negações acima passariam igualmente contra
+    // um role sem permissão nenhuma.
+    const read = await readmodel.query('SELECT count(*) FROM readmodel.patient_history')
+    expect(read.rowCount).toBe(1)
+    const journal = await readmodel.query(
+      'SELECT count(*) FROM readmodel.projection_journal',
+    )
+    expect(journal.rowCount).toBe(1)
+  })
+
+  it('and the three services cannot read the read model either: the boundary is symmetric', async () => {
+    // A fronteira não é "o modelo de leitura é privado dos serviços". Ela é
+    // uma fronteira: nenhum dos dois lados alcança o outro. Um serviço que
+    // pudesse ler a projeção começaria a decidir sobre dado derivado, e o
+    // modelo de leitura deixaria de ser só leitura.
+    expect((await denial(ehr, 'SELECT * FROM readmodel.patient_history')).code).toBe(
+      INSUFFICIENT_PRIVILEGE,
+    )
+    expect((await denial(pharmacy, 'SELECT * FROM readmodel.patient_history')).code).toBe(
+      INSUFFICIENT_PRIVILEGE,
+    )
+    expect((await denial(gateway, 'SELECT * FROM readmodel.patient_history')).code).toBe(
+      INSUFFICIENT_PRIVILEGE,
+    )
+  })
+})
+
 describe('the migration ledger is out of reach of the application roles', () => {
   it('ehr_app cannot read it', async () => {
     // Se o serviço pudesse editar o ledger, ele poderia fazer uma migration
@@ -385,6 +469,12 @@ describe('the migration ledger is out of reach of the application roles', () => 
       // auditoria concede o que o gateway pode fazer na trilha dele.
       { filename: '014-gateway-role.sql', applied_as: 'admin' },
       { filename: '015-audit-read-access.sql', applied_as: 'audit_owner' },
+      // A Fase 4 acrescentou duas, e NENHUMA delas precisou do superusuário:
+      // o Laboratório ganhou outbox no schema dele, e o modelo de leitura
+      // encheu um schema que a migration 000 já tinha criado com dono próprio.
+      // Criar a fronteira antes do dado é o que torna isto possível.
+      { filename: '016-laboratory-messaging.sql', applied_as: 'laboratory_app' },
+      { filename: '017-readmodel-projection.sql', applied_as: 'readmodel_app' },
     ])
   })
 })

@@ -1,15 +1,14 @@
 # Passo 5 — Visualização lógica
 
-> **REESCRITO E FECHADO NA FASE 3.** A Fase 2 trouxe `apps/orchestrator` e
+> **REABERTO E FECHADO NA FASE 4.** A Fase 2 trouxe `apps/orchestrator` e
 > `packages/saga`; a Fase 3 trouxe `apps/laboratory`, com três superfícies em
-> vez de uma. Os dois acréscimos estão descritos abaixo, nas seções "O que a
-> Fase 2 acrescentou" e "O que a Fase 3 acrescentou". O passo reabre de novo na
-> Fase 4, com o modelo de leitura.
+> vez de uma; a Fase 4 trouxe `apps/readmodel`, que é um componente lógico de
+> tipo novo — o primeiro que **só lê**. Os três acréscimos estão descritos
+> abaixo, cada um na sua seção.
 
-**Situação: pronto — reabre na Fase 4.** O que está descrito aqui são os
-componentes que **existem neste commit** e como eles se ligam. O modelo de
-leitura do CQRS acrescenta um componente e um caminho novos, e quando ele
-chegar este passo é reaberto.
+**Situação: pronto.** O que está descrito aqui são os componentes que
+**existem neste commit** e como eles se ligam. A Fase 5 traz a camada de
+apresentação, que é o passo 8 e não este.
 
 ---
 
@@ -25,6 +24,9 @@ chegar este passo é reaberto.
 | `packages/domain` | — | o agregado `Prescription`, **portado** | é importado pelo `ehr` |
 | `packages/messaging` | — | outbox, inbox, sessão de broker, servidor JSON, relógio injetado | é importado por todos |
 | `packages/persistence` | — | migrations, roles, conexão com identidade conferida | é importado por todos |
+| `apps/gateway` | Sem domínio | **nada** — ele tem decisão, não dado | REST, GraphQL e WebSocket (4000), gRPC (4001) |
+| `apps/readmodel` | Sem domínio | schema `readmodel` como `readmodel_app` | REST (4050), e consome do broker |
+| `packages/security` | — | a política, a validação de token, a trilha, o material TLS | é importado pelo gateway e pelos serviços |
 
 **A assimetria entre `ehr` e `pharmacy` é a decisão D1 aplicada.** O prontuário
 é o caso que a §6.1 descreve: regras densas, linguagem ubíqua, invariante na
@@ -40,11 +42,14 @@ Laboratório tem de denso é a FORMA DO DADO — exame → painel → analitos, 
 laudo → medições —, e forma de dado é problema de leitura, não de domínio. É
 por isso que o GraphQL dele existe e é por isso que ele nasce com DataLoader.
 
-**O `gateway` não existe neste commit.** Ele é a outra metade da Fase 3, e
-enquanto ele não existir não há autenticação em lugar nenhum do portfólio — o
-README diz isso com essas palavras. É também por isso que o guarda que cruza
-nomes de serviço com o `docker-compose.yml` ainda não existe: os passos 6 e 12,
-que nomeariam os serviços, são da fase que traz o gateway.
+**O `gateway` existe desde a Fase 3b**, e a linha dele na tabela diz a coisa
+mais importante sobre ele: ele não é dono de schema nenhum. `gateway_app` tem
+`USAGE` em `audit` e em mais nada — nem mesmo em `readmodel`. O preço disso
+está no passo 9 e no ADR-005.
+
+**O `readmodel` é o componente de tipo novo, e a linha dele também diz o que
+importa:** ele é dono de um schema que nenhum serviço alcança, e ele não alcança
+o schema de nenhum serviço. Tudo o que ele sabe chegou pelo broker.
 
 ---
 
@@ -265,3 +270,42 @@ grafo da saga uma aresta que não existe.
 aplicação no compose, três deles serviços de negócio, e o Laboratório não tem
 aresta para nenhum dos outros — nem por import, nem por gRPC, nem por fila. Ele
 é alcançado por clientes, e o seu schema não é alcançado por ninguém.
+
+---
+
+## O que a Fase 4 acrescentou
+
+**Um componente lógico de tipo novo: `apps/readmodel`.** Ele não é serviço de
+negócio — não tem domínio, não recebe comando, não publica evento — e não é
+infraestrutura de saga. Ele é o **lado de leitura**, e é o primeiro componente
+deste sistema que só lê.
+
+| O que ele tem | O que ele NÃO tem |
+|---|---|
+| Schema `readmodel`, com role próprio | Acesso a `ehr`, `pharmacy` ou `laboratory` |
+| Uma fila, com sete bindings | Outbox — nada reage à saída dele |
+| `GET /patients/:id/history`, atrás do gateway | Rota de escrita, em transporte nenhum |
+| Um journal próprio dos fatos recebidos | Qualquer caminho de leitura que não passe pelo broker |
+
+**A aresta nova no diagrama é de um tipo que não existia:** `broker → readmodel`.
+Os outros processos se ligam por comando (gRPC, REST) ou por reação de saga; este
+se liga só por *consumo de fato*, e por isso ele não tem aresta para serviço
+nenhum — nem de ida, nem de volta. Derrubar os três serviços de negócio não o
+derruba, e o `benchmark/patient-history/` mede exatamente isso.
+
+**O Laboratório ganhou outbox, e isso desfez uma decisão deste passo.** A seção
+da Fase 3 dizia, por extenso, que ele não tinha outbox "porque declarar um aqui
+seria infraestrutura sem consumidor". Estava certo, e deixou de estar: o
+consumidor nasceu. `exam.requested` e `exam.reported` atravessam o exchange
+desde a Fase 4, e `exam.result.ready` **continua fora** — ele vai para um
+cliente por WebSocket, e cliente não é serviço.
+
+**O `EVENT_TYPES` foi de onze para treze**, e o grafo "quem conhece quem" da
+saga **não se moveu**: o Laboratório publica e não é assinado por participante
+de saga nenhum. O que mudou no `saga-debuggability` foi o NOME de um campo —
+`eventsWithNoSubscriber` virou `eventsNoSagaParticipantReactsTo` —, porque o
+modelo de leitura assina quatro dos fatos que aquela lista chamava de "sem
+assinante". O escopo do grafo passou a estar escrito no nome dele.
+
+**O que este passo continua não descrevendo:** a camada de apresentação. Ela é
+o passo 8, e é da Fase 5.

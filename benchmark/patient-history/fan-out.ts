@@ -64,6 +64,16 @@ import { Buffer } from 'node:buffer'
 export type FanOutService = 'ehr' | 'laboratory' | 'pharmacy'
 
 /**
+ * O MODELO DE LEITURA, que a Fase 4 trouxe, é a segunda estratégia — e ele
+ * mede com a MESMA régua.
+ *
+ * `measuredGet` é compartilhado de propósito: duas funções de medição, uma por
+ * estratégia, seriam duas chances de contar bytes de formas diferentes, e aí a
+ * comparação lado a lado compararia os medidores em vez das estratégias.
+ */
+export type MeasuredService = FanOutService | 'readmodel'
+
+/**
  * A ORDEM DECLARADA dos serviços. Ela decide a ordem de `calls`, a ordem dos
  * totais de bytes e qual falha é reportada quando mais de um serviço está
  * fora. Uma ordem que viesse da chegada das respostas faria o artefato mudar
@@ -72,7 +82,7 @@ export type FanOutService = 'ehr' | 'laboratory' | 'pharmacy'
 export const FAN_OUT_SERVICES: readonly FanOutService[] = ['ehr', 'laboratory', 'pharmacy']
 
 export interface MeasuredCall {
-  readonly service: FanOutService
+  readonly service: MeasuredService
   readonly method: string
   /** Caminho + query, como foi para o fio. */
   readonly target: string
@@ -130,13 +140,13 @@ export class FanOutIncomplete extends Error {
   }
 }
 
-interface JsonCall<T> {
+export interface JsonCall<T> {
   readonly call: MeasuredCall
   readonly body: T
 }
 
-async function measuredGet<T>(
-  service: FanOutService,
+export async function measuredGet<T>(
+  service: MeasuredService,
   baseUrl: string,
   target: string,
   wave: number,
@@ -197,7 +207,7 @@ export interface FanOutEndpoints {
  * porque é lá que o `undici` o põe; quando ele não estiver lá, o artefato
  * grava `UNKNOWN` em vez de inventar um código.
  */
-function networkCodeOf(error: unknown): string {
+export function networkCodeOf(error: unknown): string {
   const cause = (error as { cause?: { code?: unknown } }).cause
   return typeof cause?.code === 'string' ? cause.code : 'UNKNOWN'
 }

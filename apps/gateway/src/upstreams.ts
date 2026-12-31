@@ -11,7 +11,19 @@
 // onde `localhost` é ele mesmo.
 import type { Environment } from '@hospital/persistence'
 
-export const UPSTREAM_NAMES = ['ehr', 'pharmacy', 'laboratory', 'orchestrator'] as const
+export const UPSTREAM_NAMES = [
+  'ehr',
+  'pharmacy',
+  'laboratory',
+  'orchestrator',
+  // O QUINTO, da Fase 4. Ele não é um serviço de negócio: é o LADO DE LEITURA,
+  // e a única rota que o alcança responde o histórico composto de um paciente.
+  // O gateway continua sem enxergar o schema `readmodel` — `gateway_app` não
+  // recebeu `USAGE` nele, e a tentação de dar (o gatilho que a Fase 3b
+  // declarou, para a posse deixar de custar uma chamada) NÃO foi aceita aqui:
+  // ver o ADR-005.
+  'readmodel',
+] as const
 export type UpstreamName = (typeof UPSTREAM_NAMES)[number]
 
 /** As superfícies de um serviço que o gateway alcança. */
@@ -79,6 +91,12 @@ export function upstreamsFrom(
       },
       orchestrator: {
         rest: `${http}://${host('GATEWAY_ORCHESTRATOR_HOST')}:${port('ORCHESTRATOR_HTTP_PORT')}`,
+        graphql: null,
+        websocket: null,
+        grpc: null,
+      },
+      readmodel: {
+        rest: `${http}://${host('GATEWAY_READMODEL_HOST')}:${port('READMODEL_HTTP_PORT')}`,
         graphql: null,
         websocket: null,
         grpc: null,
